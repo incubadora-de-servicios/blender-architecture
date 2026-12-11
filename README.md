@@ -1308,6 +1308,8 @@ docker-compose.yml
   root.
 * Los stubs de `chat.proto` se generan al arrancar en `service/app/` (no se versionan).
 
+![visor web](docs/preview_compose_web.png)
+
 Tests, con Blender de verdad:
 
 ```bash

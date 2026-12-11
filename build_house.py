@@ -2,10 +2,10 @@
 """Headless house builder.
 
     blender --background --python build_house.py -- examples/small_house.json \
-        --out out/small_house.blend --render out/small_house.png
+        --out out/small_house.blend --render out/small_house.png [--gltf out/small_house.glb]
 
-Loads a house JSON, generates the geometry, optionally saves a .blend and
-renders a preview. Everything after ``--`` is parsed by this script; Blender
+Loads a house JSON, generates the geometry, optionally saves a .blend, exports
+a binary glTF and renders a preview. Everything after ``--`` is parsed by this script; Blender
 ignores it.
 """
 
@@ -35,6 +35,10 @@ def parse_args(argv=None):
     parser.add_argument("model", help="path to a house JSON file")
     parser.add_argument("--out", help="save the result as a .blend here")
     parser.add_argument("--render", help="render a preview PNG here")
+    parser.add_argument(
+        "--gltf",
+        help="export the scene as binary glTF (.glb) here, for a web 3D viewer",
+    )
     parser.add_argument(
         "--engine",
         default="EEVEE",
@@ -167,6 +171,22 @@ def main() -> int:
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
         bpy.ops.wm.save_as_mainfile(filepath=out)
         print(f"[build_house] saved {out}")
+
+    if args.gltf:
+        glb = args.gltf if os.path.isabs(args.gltf) else os.path.join(REPO, args.gltf)
+        os.makedirs(os.path.dirname(glb) or ".", exist_ok=True)
+        try:
+            # The camera and the light stay out: a web viewer brings its own.
+            bpy.ops.export_scene.gltf(
+                filepath=glb,
+                export_format="GLB",
+                export_cameras=False,
+                export_lights=False,
+                export_apply=True,
+            )
+            print(f"[build_house] exported {glb} ({os.path.getsize(glb)} bytes)")
+        except Exception as exc:  # noqa: BLE001 - a missing glTF must not stop the render
+            print(f"[build_house] WARNING: glTF export failed: {exc}")
 
     if args.render:
         png = args.render if os.path.isabs(args.render) else os.path.join(REPO, args.render)

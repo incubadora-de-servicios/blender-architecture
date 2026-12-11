@@ -1,7 +1,7 @@
 """Render a house with headless Blender: build_house.py of this repository, unchanged.
 
     blender --background --factory-startup -t <threads> --python build_house.py -- \
-        house.json --out house.blend --render house.png --engine CYCLES ...
+        house.json --out house.blend --gltf house.glb --render house.png --engine CYCLES ...
 
 The microVM has no GPU and no display, so the engine is Cycles on the CPU (EEVEE and
 Workbench need an OpenGL context). The progress comes from the "Sample n/m" statistics
@@ -44,7 +44,9 @@ class Renderer:
         self.lock = threading.Lock()
 
     def render(self, house_json, quality="normal", progress=None, cancelled=None):
-        """Write the model, run Blender, return dict(png, blend, json, seconds, log).
+        """Write the model, run Blender, return dict(png, blend, json, glb, seconds, log).
+
+        `glb` (the scene as binary glTF) is None when the export failed: it is an extra.
 
         `progress(fraction, text)` gets the samples; `cancelled()` True kills Blender."""
         width, height, samples = QUALITY.get(quality, QUALITY["normal"])
@@ -52,7 +54,7 @@ class Renderer:
             self.count += 1
             run = os.path.join(self.work, "render-%03d" % self.count)
         os.makedirs(run, exist_ok=True)
-        paths = {k: os.path.join(run, "house." + k) for k in ("json", "blend", "png")}
+        paths = {k: os.path.join(run, "house." + k) for k in ("json", "blend", "png", "glb")}
         with open(paths["json"], "w", encoding="utf-8") as handle:
             handle.write(house_json)
         command = [self.blender, "--background", "--factory-startup"]
@@ -61,8 +63,8 @@ class Renderer:
         if os.path.exists(self.progress_script):
             command += ["--python", self.progress_script]
         command += ["--python", self.script, "--", paths["json"], "--out", paths["blend"],
-                    "--render", paths["png"], "--engine", self.engine, "--samples", str(samples),
-                    "--width", str(width), "--height", str(height)]
+                    "--gltf", paths["glb"], "--render", paths["png"], "--engine", self.engine,
+                    "--samples", str(samples), "--width", str(width), "--height", str(height)]
         started = time.monotonic()
         log = []
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -101,7 +103,8 @@ class Renderer:
         if code != 0 or not os.path.exists(paths["png"]):
             tail = [l for l in log if not l.startswith("[build_house]   ")][-6:]
             raise RenderError("Blender ended with code %s. %s" % (code, " | ".join(tail)[-700:]))
-        return dict(png=paths["png"], blend=paths["blend"], json=paths["json"],
+        glb = paths["glb"] if os.path.exists(paths["glb"]) else None
+        return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], glb=glb,
                     seconds=seconds, log=log, width=width, height=height, samples=samples)
 
     def version(self):

@@ -1172,6 +1172,9 @@ Requisitos:
 * Opcional: añadir el addon de Blender y un servidor MCP al compose para probar
   también ese camino.
 
+Hecho: ver [Entorno de desarrollo](#entorno-de-desarrollo-docker-compose) (el addon y
+el servidor MCP en el compose quedan pendientes).
+
 ---
 
 ## Licencia
@@ -1269,6 +1272,67 @@ check-jsonschema --schemafile mcp/schemas/house_schema.json examples/*.json
 
 ---
 
+## Entorno de desarrollo (docker compose)
+
+Todo en local, sin empaquetar ni ejecutar el servicio en un nodo:
+
+```bash
+docker compose up          # la primera vez construye la imagen (unos minutos)
+# abre http://localhost:8080
+```
+
+```text
+docker-compose.yml
+ ├── celaut    solo construye la imagen del servicio Celaut (.service/Dockerfile, sin cambios)
+ ├── blender   esa imagen + pytest y grpcio-tools (dev/Dockerfile): servidor de chat en :50051
+ └── web       la misma imagen: pasarela HTTP del chat y visor en :8080 (web/)
+```
+
+* **blender**: Blender 5.1.2 sin pantalla y el servidor de chat (`service/app`), con
+  Cycles en la CPU como en el microVM. El repositorio se monta en `/src`: al guardar un
+  `.py` de `service/` o `blender/` el servidor se reinicia solo (`dev/reload.py`), sin
+  reconstruir. Un reinicio empieza una conversación nueva (el historial está en memoria,
+  como en el nodo). `build_house.py` se lee en cada render, así que sus cambios no
+  necesitan reinicio. El puerto 50051 queda abierto para cualquier cliente de
+  `chat.proto` (`python3 client/chat_client.py localhost:50051 "hola"`).
+* **web**: el navegador no habla gRPC, así que `web/gateway.py` (biblioteca estándar de
+  Python + grpcio) mantiene un `Connect` con el chat y le da a la página un flujo
+  Server-Sent Events y un `POST` para enviar. La página (`web/index.html`, HTML y JS sin
+  compilar) muestra el historial, la tabla (`html`) y el formulario (`keyboard`) de cada
+  respuesta, las sugerencias, el progreso del render, los PNG, los enlaces de descarga de
+  `house.png`, `house.json`, `house.blend` y `house.glb` (por `FileService.DownloadFile`)
+  y un visor 3D del glTF (`<model-viewer>`, se carga desde un CDN).
+* **./out**: cada arranque del servidor escribe en `out/<fecha-hora>/render-NNN/`
+  (`house.png`, `house.json`, `house.blend`, `house.glb`). La página lo lista en
+  `http://localhost:8080/out/`. Los archivos son del usuario dueño del repositorio, no de
+  root.
+* Los stubs de `chat.proto` se generan al arrancar en `service/app/` (no se versionan).
+
+Tests, con Blender de verdad:
+
+```bash
+docker compose run --rm blender pytest
+# service/tests y tests: 82 passed, incluidos los 33 tests de geometría dentro de
+# Blender (tests/test_in_blender.py) y un render borrador real con glTF
+# (service/tests/test_blender_render.py); sin Blender esos dos se saltan
+```
+
+Otras órdenes útiles:
+
+```bash
+docker compose run --rm blender blender --background --python build_house.py -- \
+    examples/cottage.json --engine CYCLES --render /out/cottage.png --gltf /out/cottage.glb
+docker compose run --rm -p 50052:50051 celaut     # la imagen Celaut tal cual, como en un nodo
+CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio en un nodo (nodo tunnel)
+```
+
+Requisitos: Docker con Compose v2 y buildx 0.17 o más reciente (la imagen `blender` se
+construye encima de la del servicio con `additional_contexts: service:celaut`).
+Blender solo publica binarios Linux x86_64, así que en un Mac con Apple Silicon la imagen
+corre emulada (más lenta).
+
+---
+
 ## Cómo encaja (Milestone 1)
 
 ```text
@@ -1336,7 +1400,8 @@ aguas` reciben esa respuesta.
 que no son texto (chat.md 5.2), así que los archivos llegan en un segundo
 mensaje del asistente con el mismo `reply_to_message_id`: `image/png` (el
 render), `application/json` (el modelo, `house.json`) y
-`application/x-blender` (la escena, `house.blend`). El cliente los descarga
+`application/x-blender` (la escena, `house.blend`), y `model/gltf-binary` (la escena
+en glTF, `house.glb`, para un visor 3D) si Blender lo pudo exportar. El cliente los descarga
 con `FileService.DownloadFile` por su hash SHA3-256. El usuario solo envía
 texto: `accepted_mime_types` está vacío y una subida recibe `unsupported_media`.
 

@@ -1139,6 +1139,39 @@ La prioridad inicial es conseguir **una casa procedural bonita y completamente r
 
 Una vez que eso funcione, añadir IA será relativamente sencillo.
 
+## Prioridad inmediata: entorno de desarrollo con docker-compose
+
+**Hacer cuanto antes**, en paralelo al orden anterior: poder probar todo en local
+con `docker compose`, sin empaquetar ni ejecutar el servicio en un nodo Celaut
+(el servicio Celaut sigue siendo el modo de despliegue, como ya se hace).
+
+```text
+docker-compose.yml
+ ├── blender   → Blender 5.1 headless + servidor de chat (service/app), puerto 50051
+ │               (misma imagen base que .service/Dockerfile; código montado como volumen
+ │               para recargar sin reconstruir)
+ └── web       → visor en el navegador, puerto 8080
+                 habla con el chat y muestra los resultados
+```
+
+Requisitos:
+
+* `blender-headless` en un contenedor: generar la casa, regenerarla y renderizar
+  (borrador y final) sin pantalla, igual que en el microVM.
+* Ver los resultados **en el navegador**: un servicio `web` pequeño que hable con
+  el chat gRPC (los navegadores no hablan gRPC directo: pasarela HTTP/WebSocket o
+  grpc-web) y muestre el historial, los render PNG, el progreso del render y
+  enlaces de descarga de `house.blend` / JSON. Idealmente también un visor 3D de
+  un export glTF (`<model-viewer>` o three.js), que se ve mejor que un PNG fijo.
+* Volumen compartido (`./out`) con los archivos generados, para abrirlos también
+  desde fuera del contenedor.
+* Un solo comando: `docker compose up` y abrir `http://localhost:8080`.
+* Los tests (`service/tests`, `tests`) se ejecutan con
+  `docker compose run --rm blender pytest`.
+* Sin GPU: render con CPU, igual que en el nodo.
+* Opcional: añadir el addon de Blender y un servidor MCP al compose para probar
+  también ese camino.
+
 ---
 
 ## Licencia
@@ -1261,15 +1294,14 @@ terreno real, hierba e iluminación.
 ## Servicio Celaut (chat)
 
 El repositorio es también un servicio Celaut: un microVM con Blender 5.1 sin
-pantalla y un servidor de chat que sigue la interfaz **chat** de chatui
-(`celaut-project/chatui` → `docs/celaut/chat.md`, revisión 6; gRPC sobre HTTP/2
-en claro). Se habla con él desde la app chatui o desde cualquier cliente de
-`chat.proto`. La referencia de implementación es `Copa-ai/personal-nutrition`
-(bot sin IA, widgets ```` ```html ````, formularios ```` ```keyboard ````,
-archivos por hash SHA3-256).
+pantalla y un servidor de chat que sigue la interfaz **chat** de superapp
+(`celaut-project/superapp` → `docs/celaut/chat.md`, revisión 6; gRPC sobre HTTP/2
+en claro). Se habla con él desde la app superapp o desde cualquier cliente de
+`chat.proto`. Usa widgets ```` ```html ````, formularios ```` ```keyboard ````
+y archivos por hash SHA3-256.
 
 ```text
-chatui ──gRPC h2c──▶ slot :50051 (http2 / grpc / chat)
+superapp ──gRPC h2c──▶ slot :50051 (http2 / grpc / chat)
                        service/app/server.py    ChatService + FileService
                        service/app/chat.py      historial, secuencia, eventos de Connect, archivos
                        service/app/architect.py lee la frase → cambia el House → widget + teclado
@@ -1308,7 +1340,7 @@ render), `application/json` (el modelo, `house.json`) y
 con `FileService.DownloadFile` por su hash SHA3-256. El usuario solo envía
 texto: `accepted_mime_types` está vacío y una subida recibe `unsupported_media`.
 
-**Empaquetado.** `.service/` en la raíz, como personal-nutrition:
+**Empaquetado.** `.service/` en la raíz:
 `service.json` (slot `http2`/`grpc`/`chat` en el puerto 50051, `linux/amd64`,
 2 CPU, 2 GiB, 4 GiB de disco, sin red ni variables), `pack_config.json` (lista
 `include`) y el `Dockerfile` (Blender 5.1.2 oficial comprobado por sha256, sin
@@ -1331,5 +1363,5 @@ PATH=$PWD/.venv/bin:$PATH sh service/gen_proto.sh
 .venv/bin/python -m pytest -q service/tests tests
 ```
 
-`service/proto/chat.proto` es una copia de `docs/celaut/chat.proto` de chatui
+`service/proto/chat.proto` es una copia de `docs/celaut/chat.proto` de superapp
 (master f43d603); si la especificación cambia, se copia el archivo entero.

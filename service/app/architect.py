@@ -249,6 +249,9 @@ class Architect:
                  ("file", result["json"], "application/json", "house.json", {})]
         if os.path.getsize(result["blend"]) <= (32 << 20):
             files.append(("file", result["blend"], "application/x-blender", "house.blend", {}))
+        glb = result.get("glb")
+        if glb and os.path.getsize(glb) <= (32 << 20):
+            files.append(("file", glb, "model/gltf-binary", "house.glb", {}))
         turn.post(self.t("result", self.summary()) + "\n\n" + self.keyboard(), files,
                   suggestions=T["sug_after"][self.lang],
                   metadata={"render_seconds": "%.1f" % result["seconds"], "quality": quality})

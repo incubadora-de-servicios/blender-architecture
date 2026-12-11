@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blender-architecture</title>
+<!-- 3D viewer of the .glb that the service exports with each render. -->
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+<style>
+  :root { --bg:#f4f1ea; --card:#fff; --ink:#2b2a27; --muted:#7a766d; --accent:#5b7f4a; --user:#e3ecd9; --bad:#a33; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:2; display:flex; gap:12px; align-items:center; padding:10px 18px;
+           background:#fffdf8; border-bottom:1px solid #ddd6c8; }
+  header h1 { font-size:17px; margin:0; } header .title { color:var(--muted); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--bad); display:inline-block; }
+  .dot.on { background:var(--accent); }
+  header .right { margin-left:auto; color:var(--muted); font-size:13px; }
+  main { max-width:980px; margin:0 auto; padding:16px 16px 190px; }
+  .msg { margin:10px 0; padding:10px 14px; border-radius:10px; background:var(--card); box-shadow:0 1px 2px #0001;
+         max-width:92%; overflow-wrap:anywhere; }
+  .msg.user { background:var(--user); margin-left:auto; width:fit-content; }
+  .meta { font-size:12px; color:var(--muted); margin-bottom:4px; display:flex; gap:8px; align-items:center; }
+  .meta .st { text-transform:lowercase; } .meta .st.failed { color:var(--bad); }
+  .text p { margin:.3em 0; } .text ul { margin:.3em 0; padding-left:1.3em; }
+  .text pre { background:#f6f6f2; padding:8px; border-radius:6px; overflow:auto; max-height:260px; font-size:12px; }
+  .widget table { border-collapse:collapse; margin:6px 0; } .widget th, .widget td { border:1px solid #e2dccd; padding:3px 8px; text-align:left; }
+  .widget th { background:#faf7f0; font-weight:600; } .widget h4 { margin:4px 0; }
+  .bar { height:8px; background:#e6e1d6; border-radius:4px; overflow:hidden; margin:6px 0 2px; }
+  .bar > div { height:100%; background:var(--accent); transition:width .3s; }
+  .renders img { max-width:100%; border-radius:8px; display:block; margin:6px 0; cursor:zoom-in; }
+  model-viewer { width:100%; height:420px; background:#eef0ea; border-radius:8px; margin:6px 0; }
+  .files a { display:inline-block; margin:4px 10px 4px 0; padding:4px 10px; border:1px solid #cfc7b5; border-radius:14px;
+             color:var(--ink); text-decoration:none; font-size:13px; background:#fffdf8; }
+  .chips button, .kb button { margin:4px 6px 0 0; padding:5px 12px; border-radius:14px; border:1px solid #b9c9aa;
+             background:#f3f7ee; cursor:pointer; font:inherit; font-size:13px; }
+  .kb { border-top:1px dashed #d6cfbf; margin-top:8px; padding-top:6px; }
+  .kb label { display:flex; gap:8px; align-items:center; margin:4px 0; font-size:13px; }
+  .kb label span.name { min-width:190px; color:var(--muted); } .kb input[type=range] { width:220px; }
+  .kb .old { color:var(--muted); font-size:12px; }
+  footer { position:fixed; bottom:0; left:0; right:0; background:#fffdf8; border-top:1px solid #ddd6c8; padding:10px 16px; }
+  footer form { max-width:980px; margin:0 auto; display:flex; gap:8px; }
+  footer input { flex:1; padding:10px 12px; font:inherit; border:1px solid #cfc7b5; border-radius:8px; }
+  footer button { padding:10px 18px; font:inherit; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  footer .hint { max-width:980px; margin:4px auto 0; color:var(--muted); font-size:12px; }
+  .error { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot" title="conexión con el chat"></span>
+  <h1>blender-architecture</h1><span class="title" id="title"></span>
+  <span class="right" id="chat"></span>
+</header>
+<main id="log"></main>
+<footer>
+  <form id="form">
+    <input id="input" autocomplete="off" placeholder="Describe la casa: «Crea una casa de 120 m2 con dos plantas y tres dormitorios»">
+    <button>Enviar</button>
+  </form>
+  <div class="hint">Renders, .blend, JSON y .glb también en <a href="/out/" target="_blank">./out</a> del repositorio. <span id="err" class="error"></span></div>
+</footer>
+<script>
+"use strict";
+const messages = new Map();   // message_id -> message (JSON of chat.proto)
+const progress = {};          // message_id -> {progress, description}
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+// -- text: a small part of Markdown, and the fenced blocks of chat.md (html, keyboard) --------
+function inline(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>")
+               .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+function markdown(s) {
+  const out = []; let list = false;
+  for (const line of s.split("\n")) {
+    if (/^\s*[-*] /.test(line)) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + inline(line.replace(/^\s*[-*] /, "")) + "</li>"); continue; }
+    if (list) { out.push("</ul>"); list = false; }
+    if (line.trim()) out.push("<p>" + inline(line) + "</p>");
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+// The html block of chat.md 5.4, with only the tags of a small widget and no attribute.
+const SAFE = new Set(["DIV","P","TABLE","THEAD","TBODY","TR","TH","TD","H3","H4","H5","B","I","EM","STRONG","SPAN","BR","UL","OL","LI","SMALL"]);
+function clean(node) {
+  const out = document.createDocumentFragment();
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) out.appendChild(document.createTextNode(child.textContent));
+    else if (child.nodeType === 1) {
+      if (SAFE.has(child.tagName)) { const el = document.createElement(child.tagName); el.appendChild(clean(child)); out.appendChild(el); }
+      else out.appendChild(clean(child));
+    }
+  }
+  return out;
+}
+function htmlBlock(src) {
+  const div = document.createElement("div"); div.className = "widget";
+  div.appendChild(clean(new DOMParser().parseFromString(src, "text/html").body));
+  return div;
+}
+// The keyboard block of chat.md 5.5: fields with data-name, buttons with data-say ({name} is the
+// value of a field) and data-send (send at once; without it the text goes to the input).
+function keyboard(src, live) {
+  const box = document.createElement("div"); box.className = "kb";
+  if (!live) { box.innerHTML = '<span class="old">(formulario de una respuesta anterior)</span>'; return box; }
+  const doc = new DOMParser().parseFromString(src, "text/html").body;
+  const fields = {};
+  const value = (el) => el.type === "checkbox" ? (el.checked ? (el.value || "on") : (el.dataset.off || "")) : el.value;
+  for (const el of doc.querySelectorAll("p, input, select, button")) {
+    if (el.tagName === "P" && !el.querySelector("input,select,button")) { const p = document.createElement("p"); p.textContent = el.textContent; box.appendChild(p); }
+    else if (el.tagName === "INPUT" || el.tagName === "SELECT") {
+      const field = el.cloneNode(true); for (const a of [...field.attributes]) if (/^on/i.test(a.name)) field.removeAttribute(a.name);
+      const label = document.createElement("label");
+      const name = document.createElement("span"); name.className = "name"; name.textContent = el.getAttribute("placeholder") || el.dataset.name;
+      label.append(name, field);
+      if (field.type === "range") { const v = document.createElement("span"); v.textContent = field.value; field.oninput = () => v.textContent = field.value; label.append(v); }
+      fields[el.dataset.name] = field; box.appendChild(label);
+    } else if (el.tagName === "BUTTON") {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = el.textContent;
+      const say = el.dataset.say || el.textContent, now = el.hasAttribute("data-send");
+      b.onclick = () => { const text = say.replace(/\{(\w+)\}/g, (m, n) => n in fields ? value(fields[n]) : m);
+                          if (now) send(text); else { $("input").value = text; $("input").focus(); } };
+      box.appendChild(b);
+    }
+  }
+  return box;
+}
+function textPart(s, live) {
+  const frag = document.createDocumentFragment();
+  const re = /```(\w*)\n([\s\S]*?)(?:```|$)/g; let at = 0, m;
+  const prose = (t) => { if (t.trim()) { const d = document.createElement("div"); d.className = "text"; d.innerHTML = markdown(t); frag.appendChild(d); } };
+  while ((m = re.exec(s))) {
+    prose(s.slice(at, m.index)); at = re.lastIndex;
+    if (m[1] === "html") frag.appendChild(htmlBlock(m[2]));
+    else if (m[1] === "keyboard") frag.appendChild(keyboard(m[2], live));
+    else { const pre = document.createElement("pre"); pre.textContent = m[2]; const d = document.createElement("div"); d.className = "text"; d.appendChild(pre); frag.appendChild(d); }
+  }
+  prose(s.slice(at));
+  return frag;
+}
+
+// -- one message ------------------------------------------------------------------------------
+const STATUS = { MESSAGE_STATUS_PENDING:"en cola", MESSAGE_STATUS_IN_PROGRESS:"en curso", MESSAGE_STATUS_COMPLETED:"",
+                 MESSAGE_STATUS_FAILED:"falló", MESSAGE_STATUS_CANCELLED:"cancelado" };
+function lastWith(test) { let id = null; for (const m of ordered()) if (test(m)) id = m.message_id; return id; }
+function ordered() { return [...messages.values()].sort((a, b) => Number(a.sequence) - Number(b.sequence)); }
+function size(n) { n = Number(n || 0); return n > 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+
+function render(m, liveKeyboard, lastAnswer) {
+  const el = document.createElement("div");
+  el.className = "msg " + (m.from_service ? "service" : "user"); el.id = "m-" + m.message_id;
+  const st = STATUS[m.status] || "";
+  const meta = document.createElement("div"); meta.className = "meta";
+  meta.innerHTML = `<span>#${esc(m.sequence)} ${m.from_service ? "servicio" : "tú"}</span>` +
+                   (st ? `<span class="st ${m.status === "MESSAGE_STATUS_FAILED" ? "failed" : ""}">${st}</span>` : "");
+  if (m.status === "MESSAGE_STATUS_PENDING" || m.status === "MESSAGE_STATUS_IN_PROGRESS") {
+    const c = document.createElement("button"); c.textContent = "cancelar"; c.style.fontSize = "11px";
+    c.onclick = () => post("/api/cancel", { message_id: m.message_id }); meta.appendChild(c);
+  }
+  el.appendChild(meta);
+  const renders = document.createElement("div"); renders.className = "renders";
+  const files = document.createElement("div"); files.className = "files";
+  for (const part of m.content || []) {
+    if (part.text) el.appendChild(textPart(part.text.text || "", liveKeyboard));
+    const ref = part.image ? part.image.file : part.file || (part.audio && part.audio.file);
+    if (!ref || !ref.url) continue;
+    const name = ref.filename || "archivo";
+    if (part.image) {
+      const img = document.createElement("img"); img.src = ref.url; img.alt = part.image.alt_text || name;
+      img.onclick = () => window.open(ref.url, "_blank"); renders.appendChild(img);
+    } else if (/\.glb$/i.test(name) || ref.mime_type === "model/gltf-binary") {
+      const mv = document.createElement("model-viewer");
+      for (const [k, v] of [["src", ref.url], ["camera-controls", ""], ["auto-rotate", ""], ["shadow-intensity", "1"], ["alt", "Modelo 3D de la casa"]]) mv.setAttribute(k, v);
+      renders.appendChild(mv);
+    }
+    const a = document.createElement("a"); a.href = ref.url; a.download = name; a.textContent = `⬇ ${name} · ${size(ref.size_bytes)}`;
+    files.appendChild(a);
+  }
+  if (renders.childNodes.length) el.appendChild(renders);
+  if (files.childNodes.length) el.appendChild(files);
+  const p = progress[m.message_id];
+  if (p && (m.status === "MESSAGE_STATUS_IN_PROGRESS" || m.status === "MESSAGE_STATUS_PENDING")) {
+    const bar = document.createElement("div"); bar.className = "bar";
+    bar.innerHTML = `<div style="width:${Math.round(100 * (p.progress || 0))}%"></div>`;
+    const d = document.createElement("div"); d.className = "meta"; d.textContent = `${Math.round(100 * (p.progress || 0))}% · ${p.description || ""}`;
+    el.append(bar, d);
+  }
+  if (m.error) { const e = document.createElement("div"); e.className = "error"; e.textContent = m.error; el.appendChild(e); }
+  if (lastAnswer && (m.suggestions || []).length) {
+    const chips = document.createElement("div"); chips.className = "chips";
+    for (const s of m.suggestions) { const b = document.createElement("button"); b.textContent = s; b.onclick = () => send(s); chips.appendChild(b); }
+    el.appendChild(chips);
+  }
+  return el;
+}
+function draw() {
+  const log = $("log"), atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  const kb = lastWith((m) => m.from_service && (m.content || []).some((p) => p.text && p.text.text.includes("```keyboard")));
+  const last = lastWith((m) => m.from_service);
+  // Redraw only what changed: keep the 3D viewers of the other messages.
+  const want = ordered().map((m) => m.message_id);
+  for (const child of [...log.children]) if (!messages.has(child.id.slice(2))) child.remove();
+  want.forEach((id, i) => {
+    const m = messages.get(id), sig = JSON.stringify([m, progress[id], id === kb, id === last]);
+    let el = $("m-" + id);
+    if (!el || el.dataset.sig !== sig) { const fresh = render(m, id === kb, id === last); fresh.dataset.sig = sig; if (el) el.replaceWith(fresh); el = fresh; }
+    if (log.children[i] !== el) log.insertBefore(el, log.children[i] || null);
+  });
+  if (atEnd) window.scrollTo(0, document.body.scrollHeight);
+}
+
+// -- the gateway ----------------------------------------------------------------------------
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  $("err").textContent = r.ok ? "" : `${data.reason || data.code || r.status}: ${data.error || ""}`;
+  return data;
+}
+function send(text) { if (text.trim()) post("/api/send", { text }); }
+$("form").onsubmit = (e) => { e.preventDefault(); send($("input").value); $("input").value = ""; };
+
+function connect() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => {
+    const ev = JSON.parse(e.data);
+    if (ev.type === "snapshot") {
+      messages.clear(); for (const k in progress) delete progress[k];
+      for (const m of ev.messages) messages.set(m.message_id, m);
+      Object.assign(progress, ev.progress || {});
+      $("chat").textContent = "chat " + ev.chat; $("dot").classList.toggle("on", ev.connected);
+      $("title").textContent = ev.title || "";
+      $("log").innerHTML = "";
+    } else if (ev.type === "message") messages.set(ev.message.message_id, ev.message);
+    else if (ev.type === "deleted") messages.delete(ev.message_id);
+    else if (ev.type === "progress") progress[ev.message_id] = ev;
+    else if (ev.type === "title") $("title").textContent = ev.title || "";
+    else if (ev.type === "status") $("dot").classList.toggle("on", ev.connected);
+    else if (ev.type === "error") $("err").textContent = `${ev.code}: ${ev.message}`;
+    draw();
+  };
+  es.onerror = () => $("dot").classList.remove("on");   // EventSource reconnects by itself
+}
+connect();
+</script>
+</body>
+</html>

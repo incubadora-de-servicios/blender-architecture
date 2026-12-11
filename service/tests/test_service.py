@@ -32,8 +32,8 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
 class FakeRenderer:
-    def __init__(self, tmp, fail=False):
-        self.tmp, self.fail, self.calls = tmp, fail, []
+    def __init__(self, tmp, fail=False, glb=False):
+        self.tmp, self.fail, self.glb, self.calls = tmp, fail, glb, []
 
     def render(self, house_json, quality="normal", progress=None, cancelled=None):
         self.calls.append((json.loads(house_json), quality))
@@ -46,7 +46,11 @@ class FakeRenderer:
         open(paths["json"], "w").write(house_json)
         open(paths["blend"], "wb").write(b"BLENDER-v405" + b"\x01" * 100)
         open(paths["png"], "wb").write(PNG)
-        return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], seconds=1.5, log=[])
+        glb = None
+        if self.glb:
+            glb = os.path.join(run, "house.glb")
+            open(glb, "wb").write(b"glTF\x02\x00\x00\x00" + b"\x00" * 32)
+        return dict(png=paths["png"], blend=paths["blend"], json=paths["json"], glb=glb, seconds=1.5, log=[])
 
 
 class FakeTurn:
@@ -186,6 +190,14 @@ def test_render_posts_three_files(architect):
     assert [f[2] for f in files] == ["image/png", "application/json", "application/x-blender"]
     assert "```keyboard" in text and suggestions
     assert architect.renderer.calls[0][1] == "draft"
+
+
+def test_render_posts_the_gltf_when_blender_exported_it(tmp_path):
+    a = Architect(FakeRenderer(str(tmp_path), glb=True), examples_dir=os.path.join(REPO, "examples"))
+    text, files, suggestions = say(a, "render draft").posts[0]
+    assert [f[2] for f in files] == ["image/png", "application/json", "application/x-blender",
+                                     "model/gltf-binary"]
+    assert files[-1][3] == "house.glb"
 
 
 def test_render_failure_fails_the_answer(tmp_path):

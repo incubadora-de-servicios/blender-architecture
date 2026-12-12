@@ -3,6 +3,8 @@
 #
 #   blender  Blender 5.1 headless + the chat server (service/app), gRPC h2c on port 50051
 #   web      the viewer in the browser on port 8080: an HTTP gateway to the chat (web/)
+#   addon    (profile "addon", one-off) builds the Blender add-on from blender/, installs it in a
+#            headless Blender and uses its operators: docker compose run --rm addon
 #
 # The repository is mounted on /src: an edit of the code restarts the server, with no rebuild.
 # The renders (PNG, .blend, JSON, .glb) go to ./out/<date-time>/render-NNN/.
@@ -63,3 +65,15 @@ services:
     depends_on:
       - blender
     init: true
+
+  addon:
+    image: blender-architecture-dev
+    platform: linux/amd64
+    pull_policy: never
+    profiles: ["addon"]
+    command: ["sh", "dev/addon.sh"]
+    environment:
+      OUT_DIR: /out
+    volumes:
+      - .:/src:ro
+      - ./out:/out

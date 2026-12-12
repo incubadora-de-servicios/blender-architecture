@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>blender-architecture</title>
-<!-- 3D viewer of the .glb that the service exports with each render. -->
-<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+<!-- 3D viewer of the .glb that the service exports with each render: model-viewer 4.0.0, served
+     by the gateway from web/vendor (no CDN, the page works with no network). -->
+<script type="module" src="/vendor/model-viewer/model-viewer.min.js"></script>
 <style>
   :root { --bg:#f4f1ea; --card:#fff; --ink:#2b2a27; --muted:#7a766d; --accent:#5b7f4a; --user:#e3ecd9; --bad:#a33; }
   * { box-sizing: border-box; }

@@ -1301,7 +1301,8 @@ docker-compose.yml
   compilar) muestra el historial, la tabla (`html`) y el formulario (`keyboard`) de cada
   respuesta, las sugerencias, el progreso del render, los PNG, los enlaces de descarga de
   `house.png`, `house.json`, `house.blend` y `house.glb` (por `FileService.DownloadFile`)
-  y un visor 3D del glTF (`<model-viewer>`, se carga desde un CDN).
+  y un visor 3D del glTF (`<model-viewer>` 4.0.0, copiado en `web/vendor/model-viewer/`
+  con su licencia y servido por la pasarela: la página funciona sin red).
 * **./out**: cada arranque del servidor escribe en `out/<fecha-hora>/render-NNN/`
   (`house.png`, `house.json`, `house.blend`, `house.glb`). La página lo lista en
   `http://localhost:8080/out/`. Los archivos son del usuario dueño del repositorio, no de
@@ -1314,7 +1315,7 @@ Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests y tests: 82 passed, incluidos los 33 tests de geometría dentro de
+# service/tests, tests y web/tests: 89 passed, incluidos los 33 tests de geometría dentro de
 # Blender (tests/test_in_blender.py) y un render borrador real con glTF
 # (service/tests/test_blender_render.py); sin Blender esos dos se saltan
 ```

@@ -265,8 +265,7 @@ class Architect:
             plan["help"] = True
             return plan
         if re.fullmatch(r"\s*(undo|deshacer|deshaz)\s*\.?", low):
-            if self.undo:
-                self.house = self.undo.pop()
+            if self.revert():
                 plan["notes"].append(self.t("undo") + self.t("changed", self.summary()))
             else:
                 plan["notes"].append(self.t("noundo"))
@@ -283,25 +282,95 @@ class Architect:
                 plan["render"] = "high"
         if re.search(r"\b(flat|plano|hip|cuatro aguas|tower|torre)\b", low):
             plan["notes"].append(self.t("roof"))
-        work = copy.deepcopy(self.house)
         try:
-            changes = self.edit(work, low)
-            if changes:
-                snap(work)
-                work.validate()
-                # Blender gets the JSON, so the JSON (rounded to 5 decimals) must be valid too.
-                work = House.from_json(work.to_json())
-                work.validate()
+            changes = self.apply(lambda work: self.edit(work, low))
         except (ValidationError, ValueError) as error:
             plan["notes"].append(self.t("invalid", str(error)))
             return plan
         if changes:
-            self.undo = (self.undo + [self.house])[-20:]
-            self.house = work
             plan["notes"].append(self.t("changed", self.local(", ".join(changes))))
         elif not plan.get("render") and not plan.get("json") and not plan["notes"]:
             plan["help"] = plan["unknown"] = True
         return plan
+
+    # -- the changes of the house: the chat (text) and mcp/server.py (tools) ------
+
+    def apply(self, edit):
+        """Run `edit(work)` on a copy of the house; keep the copy if it changed and is valid.
+
+        `edit` returns the list of changes. A ValueError (ValidationError is one) keeps the
+        old house. The kept house survives the JSON round trip that Blender gets."""
+        work = copy.deepcopy(self.house)
+        changes = edit(work)
+        if changes:
+            snap(work)
+            work.validate()
+            # Blender gets the JSON, so the JSON (rounded to 5 decimals) must be valid too.
+            work = House.from_json(work.to_json())
+            work.validate()
+            self.undo = (self.undo + [self.house])[-20:]
+            self.house = work
+        return changes
+
+    def change(self, **ops):
+        """The structured form of a change (the tools of the MCP server). The names are the
+        ones of `OPS`; the order of the changes is the one of the chat (`edit`)."""
+        unknown = sorted(set(ops) - set(OPS))
+        if unknown:
+            raise ValueError("unknown change: %s" % ", ".join(unknown))
+        ops = {k: v for k, v in ops.items() if v is not None}
+
+        def edit(h):
+            done = []
+            if ops.get("example"):
+                done.append(load_example(h, self.examples, ops["example"]))
+            elif ops.get("new"):
+                done.append(new_house(h))
+            if ops.get("name"):
+                done.append(set_name(h, ops["name"]))
+            if "floors" in ops:
+                done.append(set_floor_count(h, ops["floors"]))
+            if "width" in ops or "depth" in ops:
+                done.append(set_size(h, ops.get("width", h.width), ops.get("depth", h.depth)))
+            elif "area" in ops:
+                done.append(set_area(h, ops["area"]))
+            if "rooms" in ops or "bedrooms" in ops:
+                bedrooms = "bedrooms" in ops
+                n = ops["bedrooms" if bedrooms else "rooms"]
+                done.append(set_room_count(h, n, bedrooms, self.lang))
+            if "floor_height" in ops:
+                done.append(set_floor_height(h, ops["floor_height"]))
+            if "roof_pitch" in ops:
+                done.append(set_pitch(h, ops["roof_pitch"]))
+            if "style" in ops:
+                done.append(set_style(h, ops["style"]))
+            if "stone_walls" in ops:
+                done.append(set_stone(h, ops["stone_walls"]))
+            if "trees" in ops:
+                done.append(set_trees(h, ops["trees"]))
+            if "seed" in ops:
+                done.append(set_seed(h, ops["seed"]))
+            for _ in range(int(ops.get("add_windows", 0))):
+                done.append(add_window(h))
+            for _ in range(int(ops.get("remove_windows", 0))):
+                done.append(remove_window(h))
+            return [c for c in done if c]
+
+        return self.apply(edit)
+
+    def revert(self):
+        """Undo the last change. False if there is none."""
+        if not self.undo:
+            return False
+        self.house = self.undo.pop()
+        return True
+
+    def load(self, data):
+        """Replace the house by a house dict (the JSON of `House.to_dict`), if it is valid."""
+        house = House.from_dict(data)
+        house.validate()
+        self.undo = (self.undo + [self.house])[-20:]
+        self.house = house
 
     def local(self, text):
         """The change list in the language of the user (it is made in English)."""
@@ -313,13 +382,10 @@ class Architect:
 
     def load_json(self, raw, plan):
         try:
-            house = House.from_dict(json.loads(raw))
-            house.validate()
+            self.load(json.loads(raw))
         except (ValueError, KeyError, TypeError) as error:  # ValidationError is a ValueError
             plan["notes"].append(self.t("badjson", str(error)[:300]))
             return plan
-        self.undo = (self.undo + [self.house])[-20:]
-        self.house = house
         plan["notes"].append(self.t("loaded", self.summary()))
         return plan
 
@@ -328,17 +394,13 @@ class Architect:
         done = []
         m = re.search(r"\b(?:example|ejemplo|preset|plantilla|load|carga)\s+(?:de\s+|the\s+|la\s+)?(small|pequena|cottage|medieval)", low)
         if m:
-            loaded = House.load(os.path.join(self.examples, PRESETS[m.group(1)] + ".json"))
-            h.__dict__.update(copy.deepcopy(loaded.__dict__))
-            done.append("example " + PRESETS[m.group(1)])
+            done.append(load_example(h, self.examples, PRESETS[m.group(1)]))
         elif re.search(r"\b(new house|nueva casa|reset|empezar de nuevo|start again)\b", low):
-            h.__dict__.update(House.simple(width=10.0, depth=8.0).__dict__)
-            done.append("new house")
+            done.append(new_house(h))
 
         m = re.search(r"\b(?:name|nombre|call it|llamala)\s*[:=]?\s*\"?([a-z0-9][a-z0-9 _-]{0,39})", low)
         if m and re.search(r"\b(name|nombre|call it|llamala)\b", low):
-            h.name = m.group(1).strip().replace(" ", "_")
-            done.append("name " + h.name)
+            done.append(set_name(h, m.group(1)))
 
         # Floors before rooms and size, so "2 floors and 120 m2" splits the area in 2.
         floors = None
@@ -350,32 +412,20 @@ class Architect:
             floors = len(h.floors) - 1
         elif m:
             floors = count(m.group(1))
-        if floors is not None and floors != len(h.floors):
-            if not 1 <= floors <= MAX_FLOORS:
-                raise ValueError("a house has 1 to %d floors" % MAX_FLOORS)
-            set_floors(h, floors)
-            done.append("%d floor(s)" % floors)
+        if floors is not None:
+            done.append(set_floor_count(h, floors))
 
         m = re.search(r"\b" + NUM + r"\s*(?:m)?\s*(?:x|×|por|by)\s*" + NUM + r"\b", low)
         if m:
-            h.resize(check_side(num(m.group(1))), check_side(num(m.group(2))))
-            done.append("%s x %s m" % (g(h.width), g(h.depth)))
+            done.append(set_size(h, num(m.group(1)), num(m.group(2))))
         else:
             m = re.search(r"\b" + NUM + r"\s*(?:m2|m 2|sq ?m|square met\w*|metros cuadrados|metros2)", low)
             if m:
-                total = num(m.group(1))
-                if not 20 <= total <= 1200:
-                    raise ValueError("the area must be 20 to 1200 m2")
-                footprint = total / len(h.floors)
-                ratio = float(h.width) / float(h.depth)
-                width = round((footprint * ratio) ** 0.5, 1)  # 0.1 m: the step of the sliders
-                h.resize(check_side(width), check_side(round(footprint / width, 1)))
-                done.append("%s m2 (%s x %s m)" % (g(total), g(h.width), g(h.depth)))
+                done.append(set_area(h, num(m.group(1))))
             width = value_after(low, r"width|wide|ancho|anchura")
             depth = value_after(low, r"depth|deep|fondo|profundidad|long|largo")
             if width or depth:
-                h.resize(check_side(width or h.width), check_side(depth or h.depth))
-                done.append("%s x %s m" % (g(h.width), g(h.depth)))
+                done.append(set_size(h, width or h.width, depth or h.depth))
             scale = None
             if re.search(r"\b(bigger|larger|mas grande)\b", low):
                 scale = (1.2, 1.2)
@@ -388,24 +438,18 @@ class Architect:
             elif re.search(r"\b(deeper|mas profunda|mas profundo)\b", low):
                 scale = (1.0, (float(h.depth) + 2) / float(h.depth))
             if scale:
-                h.resize(check_side(round(float(h.width) * scale[0] * 2) / 2),
-                         check_side(round(float(h.depth) * scale[1] * 2) / 2))
-                done.append("%s x %s m" % (g(h.width), g(h.depth)))
+                done.append(set_size(h, round(float(h.width) * scale[0] * 2) / 2,
+                                     round(float(h.depth) * scale[1] * 2) / 2))
 
         m = re.search(COUNT + r"\s+(rooms?|bedrooms?|habitaciones?|dormitorios?|cuartos?)\b", low)
         if m:
             n = count(m.group(1))
-            bedrooms = m.group(2).startswith(("bed", "dorm"))
-            set_rooms(h, n, bedrooms, self.lang)
+            set_room_count(h, n, m.group(2).startswith(("bed", "dorm")), self.lang)
             done.append("%d %s" % (n, m.group(2)))
 
         height = value_after(low, r"floor height|ceiling|altura de planta|altura")
         if height:
-            if not 2.4 <= height <= 4.5:
-                raise ValueError("a floor is 2.4 to 4.5 m high")
-            for f in h.floors:
-                f.height = height
-            done.append("floor height %s m" % g(height))
+            done.append(set_floor_height(h, height))
 
         pitch = value_after(low, r"pitch|slope|pendiente|inclinacion|angulo")
         if pitch is None and re.search(r"\b(steeper|mas inclinado|mas pendiente)\b", low):
@@ -413,52 +457,155 @@ class Architect:
         elif pitch is None and re.search(r"\b(flatter|menos inclinado|menos pendiente)\b", low):
             pitch = float(h.roof.pitch) - 5
         if pitch is not None:
-            if not 10 <= pitch <= 60:
-                raise ValueError("the roof pitch is 10 to 60 degrees")
-            h.roof.pitch = pitch
-            done.append("pitch %s" % g(pitch))
+            done.append(set_pitch(h, pitch))
 
         m = re.search(r"\b(?:style|estilo)\s*[:=]?\s*(cottage|rustic|rustico|rustica|medieval|modern|moderno|moderna)\b", low) \
             or re.search(r"\b(medieval|modern|moderno|moderna|rustic|rustico|rustica)\b", low)
-        if m and STYLES[m.group(1)] != h.style:
-            h.style = STYLES[m.group(1)]
-            done.append("style " + h.style)
+        if m:
+            done.append(set_style(h, STYLES[m.group(1)]))
 
         m = re.search(r"\b(?:stone walls?|muros? de piedra|paredes de piedra)\s*[:=]?\s*(on|off|yes|no|si)?\b", low)
         if m or re.search(r"\b(sin piedra|no stone)\b", low):
-            on = bool(m) and (m.group(1) or "on") in ("on", "yes", "si")
-            if on != h.stone_walls:
-                h.stone_walls = on
-                done.append("stone walls " + ("on" if on else "off"))
+            done.append(set_stone(h, bool(m) and (m.group(1) or "on") in ("on", "yes", "si")))
 
         m = re.search(COUNT + r"\s+(?:trees?|arboles?)\b", low) or re.search(r"\b(?:trees?|arboles?)\s*[:=]?\s*(\d+)\b", low)
         if re.search(r"\b(no trees|sin arboles)\b", low):
             h.tree_count = 0
             done.append("no trees")
         elif m:
-            n = count(m.group(1))
-            if not 0 <= n <= 60:
-                raise ValueError("0 to 60 trees")
-            h.tree_count = n
-            done.append("%d trees" % n)
+            done.append(set_trees(h, count(m.group(1))))
 
         m = re.search(r"\b(?:seed|semilla)\s*[:=]?\s*(\d+)\b", low)
         if m:
-            h.seed = int(m.group(1))
-            done.append("seed %d" % h.seed)
+            done.append(set_seed(h, int(m.group(1))))
         elif re.search(r"\b(another layout|other layout|otra variacion|otra version|shuffle|baraja)\b", low):
-            h.seed = int(h.seed) + 1
-            done.append("seed %d" % h.seed)
+            done.append(set_seed(h, int(h.seed) + 1))
 
         if re.search(r"\b(add|another|one more|anade|otra|pon|mas)\b.{0,10}\b(window|ventana)s?\b", low):
             done.append(add_window(h))
         elif re.search(r"\b(remove|delete|one less|quita|elimina|borra)\b.{0,10}\b(window|ventana)s?\b", low):
-            for f in sorted(h.floors, key=lambda f: -f.level):
-                if f.windows:
-                    f.windows.pop()
-                    done.append("one window less")
-                    break
-        return done
+            done.append(remove_window(h))
+        return [c for c in done if c]
+
+
+#: The changes of `Architect.change`, as the MCP server describes them to a client.
+OPS = ("example", "new", "name", "floors", "width", "depth", "area", "rooms", "bedrooms",
+       "floor_height", "roof_pitch", "style", "stone_walls", "trees", "seed", "add_windows",
+       "remove_windows")
+EXAMPLES = sorted(set(PRESETS.values()))
+
+
+# Each change below checks its value, changes the house and returns the text of the change
+# for the answer, or None when nothing changed. A value out of range is a ValueError.
+
+def load_example(h, examples, name):
+    if name not in EXAMPLES:
+        raise ValueError("the examples are %s" % ", ".join(EXAMPLES))
+    loaded = House.load(os.path.join(examples, name + ".json"))
+    h.__dict__.update(copy.deepcopy(loaded.__dict__))
+    return "example " + name
+
+
+def new_house(h):
+    h.__dict__.update(House.simple(width=10.0, depth=8.0).__dict__)
+    return "new house"
+
+
+def set_name(h, name):
+    name = str(name).strip().replace(" ", "_")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", name):
+        raise ValueError("a name is 1 to 40 letters, digits, _ or -")
+    h.name = name
+    return "name " + h.name
+
+
+def set_floor_count(h, floors):
+    floors = int(floors)
+    if floors == len(h.floors):
+        return None
+    if not 1 <= floors <= MAX_FLOORS:
+        raise ValueError("a house has 1 to %d floors" % MAX_FLOORS)
+    set_floors(h, floors)
+    return "%d floor(s)" % floors
+
+
+def set_size(h, width, depth):
+    h.resize(check_side(width), check_side(depth))
+    return "%s x %s m" % (g(h.width), g(h.depth))
+
+
+def set_area(h, total):
+    """The built area, shared by the floors; the footprint keeps its proportion."""
+    total = float(total)
+    if not 20 <= total <= 1200:
+        raise ValueError("the area must be 20 to 1200 m2")
+    footprint = total / len(h.floors)
+    ratio = float(h.width) / float(h.depth)
+    width = round((footprint * ratio) ** 0.5, 1)  # 0.1 m: the step of the sliders
+    h.resize(check_side(width), check_side(round(footprint / width, 1)))
+    return "%s m2 (%s x %s m)" % (g(total), g(h.width), g(h.depth))
+
+
+def set_room_count(h, n, bedrooms, lang=0):
+    set_rooms(h, int(n), bool(bedrooms), lang)
+    return "%d %s" % (int(n), "bedrooms" if bedrooms else "rooms")
+
+
+def set_floor_height(h, height):
+    height = float(height)
+    if not 2.4 <= height <= 4.5:
+        raise ValueError("a floor is 2.4 to 4.5 m high")
+    for f in h.floors:
+        f.height = height
+    return "floor height %s m" % g(height)
+
+
+def set_pitch(h, pitch):
+    pitch = float(pitch)
+    if not 10 <= pitch <= 60:
+        raise ValueError("the roof pitch is 10 to 60 degrees")
+    h.roof.pitch = pitch
+    return "pitch %s" % g(pitch)
+
+
+def set_style(h, style):
+    style = STYLES.get(str(style).lower())
+    if style is None:
+        raise ValueError("the styles are cottage, medieval and modern")
+    if style == h.style:
+        return None
+    h.style = style
+    return "style " + h.style
+
+
+def set_stone(h, on):
+    on = bool(on)
+    if on == h.stone_walls:
+        return None
+    h.stone_walls = on
+    return "stone walls " + ("on" if on else "off")
+
+
+def set_trees(h, n):
+    n = int(n)
+    if not 0 <= n <= 60:
+        raise ValueError("0 to 60 trees")
+    h.tree_count = n
+    return "%d trees" % n
+
+
+def set_seed(h, seed):
+    h.seed = int(seed)
+    return "seed %d" % h.seed
+
+
+def remove_window(h):
+    """Take away the last window of the highest floor that has one."""
+    for f in sorted(h.floors, key=lambda f: -f.level):
+        if f.windows:
+            f.windows.pop()
+            return "one window less"
+    return None
 
 
 def snap(h, grid=1000.0):

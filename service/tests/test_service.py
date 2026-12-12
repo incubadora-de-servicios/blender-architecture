@@ -118,6 +118,23 @@ def test_readme_example_in_spanish(architect):
     assert 'value="8.7"' in turn.text and 'step="0.1"' in turn.text
 
 
+def test_structured_change_is_the_chat_change(tmp_path):
+    """Architect.change (the MCP tools) and a sentence of the chat make the same house."""
+    examples = os.path.join(REPO, "examples")
+    by_text, by_tool = (Architect(FakeRenderer(str(tmp_path)), examples_dir=examples) for _ in range(2))
+    say(by_text, "A house of 120 m2 with two floors and three bedrooms, pitch 40, style medieval, "
+                 "stone walls on, 8 trees, seed 4, add a window")
+    by_tool.change(floors=2, area=120, bedrooms=3, roof_pitch=40, style="medieval", stone_walls=True,
+                   trees=8, seed=4, add_windows=1)
+    assert by_tool.house.to_dict() == by_text.house.to_dict()
+    with pytest.raises(ValueError):
+        by_tool.change(floors=9)
+    with pytest.raises(ValueError):
+        by_tool.change(colour="red")
+    assert by_tool.house.to_dict() == by_text.house.to_dict()  # a failed change keeps the house
+    assert by_tool.revert() and len(by_tool.house.floors) == 1 and not by_tool.revert()
+
+
 def test_layouts_survive_the_json_round_trip(architect):
     """Blender reads the JSON: 3 rooms of 8.66 m / 3 must not overlap after its rounding."""
     for text in ("Crea una casa de 120 m2 con dos plantas, tres dormitorios",

@@ -275,6 +275,21 @@ def test_grpc_attachment_is_unsupported_media(stub):
     assert dict(info.value.trailing_metadata())["chat-reason"] == "unsupported_media"
 
 
+@pytest.mark.parametrize("part", [
+    pb.ContentPart(contract=pb.ContractCard(artifact_id="c1", title="Pay", reduced_tx=b"\x01")),
+    pb.ContentPart(service=pb.ServiceCard(artifact_id="s1", title="Run",
+                                          service=pb.Hash(type=SHA3, value=b"\x02" * 32))),
+])
+def test_grpc_user_cannot_send_assistant_cards(stub, part):
+    """chat.md 5.9 (round 12): contract and service are parts of an assistant message only."""
+    chat_stub, _, _ = stub
+    with pytest.raises(grpc.RpcError) as info:
+        chat_stub.SendMessage(pb.SendMessageRequest(
+            content=[pb.ContentPart(text=pb.TextContent(text="hi")), part]), timeout=10)
+    assert info.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert list(chat_stub.GetMessages(pb.GetMessagesRequest(), timeout=10)) == []
+
+
 def test_grpc_connect_streams_events(stub):
     chat_stub, _, _ = stub
     import queue

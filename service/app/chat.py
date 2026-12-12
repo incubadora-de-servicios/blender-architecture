@@ -1,6 +1,6 @@
 """The conversation of the service: the history, the files and the answers.
 
-chat.md revision 6 (celaut-project/chatui, docs/celaut/chat.md, master f43d603). The
+chat.md revision 6 (celaut-project/superapp, docs/celaut/chat.md, master 9e5501f0). The
 structure is the one of celaut-basics/echo-chat (service/store.py): everything that changes
 the history, and the event that tells about the change, happen under one lock. So a
 `Connect` stream that joins sees a replay and then the live events, with none lost and none

@@ -1,4 +1,4 @@
-// Copy of celaut-project/chatui master f43d603 docs/celaut/chat.proto (chat.md revision 6, rounds 8-11).
+// Copy of celaut-project/superapp master 9e5501f0 docs/celaut/chat.proto (chat.md revision 6, rounds 8-12; round 12 is a proposal).
 // Do not edit: copy the whole file again when the spec changes. Stubs are made at build time (service/gen_proto.sh).
 syntax = "proto3";
 
@@ -450,7 +450,82 @@ message ContentPart {
     // Revisión 6 (ronda 11, propuesta #120). Solo en un mensaje del asistente
     // COMPLETED. Apunta a otro slot de la misma instancia (chat.md, 5.8).
     SlotLink slot_link = 7;
+    // Revisión 6 (ronda 12, propuesta). Solo en un mensaje del asistente
+    // COMPLETED. Una transacción de Ergo sin firmar que el usuario decide
+    // gastar o rechazar (chat.md, 5.9).
+    ContractCard contract = 8;
+    // Revisión 6 (ronda 12, propuesta). Solo en un mensaje del asistente
+    // COMPLETED. Un servicio que el usuario decide guardar o ejecutar
+    // (chat.md, 5.9).
+    ServiceCard service = 9;
   }
+}
+
+// Revisión 6 (ronda 12, propuesta). El aspecto de un artefacto. Es el mismo
+// conjunto cerrado de cards.proto (Tone): el servicio elige un papel, no un
+// color. Se define aquí porque cards.proto importa este archivo.
+enum ArtifactTone {
+  ARTIFACT_TONE_NEUTRAL = 0;
+  ARTIFACT_TONE_POSITIVE = 1;
+  ARTIFACT_TONE_NEGATIVE = 2;
+  ARTIFACT_TONE_WARNING = 3;
+  ARTIFACT_TONE_ACCENT = 4;
+}
+
+// Revisión 6 (ronda 12, propuesta). Un contrato que el servicio presenta al
+// usuario: una transacción reducida de Ergo (EIP-19, la de ErgoPay) que el
+// usuario puede firmar y enviar. El cliente nunca la firma sin que el usuario
+// la lea y la confirme: lo que sale y lo que entra lo calcula el cliente de la
+// propia transacción, no lo dice el servicio (chat.md, 5.9).
+message ContractCard {
+  // Identifica el artefacto en el mensaje. 1 a 64 caracteres: A-Z, a-z, 0-9,
+  // - y _. Único en el mensaje.
+  string artifact_id = 1;
+
+  // Título de una línea, 1 a 128 caracteres.
+  string title = 2;
+
+  // Texto llano para el usuario, hasta 1024 bytes. El cliente lo muestra como
+  // "dicho por el servicio", sin verificar.
+  optional string text = 3;
+
+  // La transacción reducida de Ergo, en los bytes que lee ErgoPay. De 1 a
+  // 65536 bytes.
+  bytes reduced_tx = 4;
+
+  ArtifactTone tone = 5;
+}
+
+// Revisión 6 (ronda 12, propuesta). Un servicio de Celaut que el servicio
+// presenta al usuario. Lo identifica su hash. El usuario lo guarda (queda como
+// un preconfigurado) o lo ejecuta (con el coste y la confirmación de siempre).
+message ServiceCard {
+  // Identifica el artefacto en el mensaje. Como ContractCard.artifact_id.
+  string artifact_id = 1;
+
+  // Título de una línea, 1 a 128 caracteres.
+  string title = 2;
+
+  // Texto llano para el usuario, hasta 1024 bytes.
+  optional string text = 3;
+
+  // El hash del servicio: SHA3-256, 32 bytes. Hash.type es obligatorio y es el
+  // de SHA3-256 (la salida del algoritmo sobre una entrada vacía).
+  Hash service = 4;
+
+  // Variables de entorno con las que se arrancaría una instancia concreta. De
+  // 0 a 32. Nunca son secretos: un secreto se pide con SecretRequest.
+  repeated ServiceVariable variables = 5;
+
+  ArtifactTone tone = 6;
+}
+
+message ServiceVariable {
+  // Nombre que el servicio declara. 1 a 128 caracteres: A-Z, a-z, 0-9 y _.
+  string name = 1;
+
+  // Valor en texto, hasta 1024 bytes.
+  string value = 2;
 }
 
 // Revisión 6 (ronda 11, propuesta #120). Un puntero a otro slot de la misma

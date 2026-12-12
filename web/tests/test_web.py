@@ -64,3 +64,18 @@ def test_viewer_is_served_from_the_vendor_copy(web):
 def test_vendor_stays_in_its_directory(web, path):
     assert get(web + path)[0] == 404
 
+
+def test_cards_of_round_12_are_kept_and_ignored():
+    """chat.md 5.9: a client that does not know contract/service parts ignores them."""
+    sha3 = pb.Hash(type=gateway.SHA3_256_TYPE, value=b"\x07" * 32)
+    message = pb.Message(message_id="m1", sequence=2, from_service=True, content=[
+        pb.ContentPart(text=pb.TextContent(text="here")),
+        pb.ContentPart(contract=pb.ContractCard(artifact_id="c1", title="Pay", reduced_tx=b"\x01\x02")),
+        pb.ContentPart(service=pb.ServiceCard(artifact_id="s1", title="Run", service=sha3)),
+        pb.ContentPart(file=pb.FileReference(hashes=[sha3], filename="house.glb", size_bytes=3)),
+    ])
+    data = gateway.to_json(message)
+    kinds = [next(iter(part)) for part in data["content"]]
+    assert kinds == ["text", "contract", "service", "file"]
+    assert data["content"][3]["file"]["url"] == "/files/%s/house.glb" % ("07" * 32)
+    assert "url" not in data["content"][2]["service"]

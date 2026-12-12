@@ -1315,7 +1315,7 @@ Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests, tests y web/tests: 89 passed, incluidos los 33 tests de geometría dentro de
+# service/tests, tests y web/tests: 92 passed, incluidos los 33 tests de geometría dentro de
 # Blender (tests/test_in_blender.py) y un render borrador real con glTF
 # (service/tests/test_blender_render.py); sin Blender esos dos se saltan
 ```
@@ -1432,4 +1432,11 @@ PATH=$PWD/.venv/bin:$PATH sh service/gen_proto.sh
 ```
 
 `service/proto/chat.proto` es una copia de `docs/celaut/chat.proto` de superapp
-(master f43d603); si la especificación cambia, se copia el archivo entero.
+(master 9e5501f0, el archivo cambió por última vez en a495fbb6); si la especificación
+cambia, se copia el archivo entero. Esa copia ya trae la ronda 12 de chat.md (§5.9,
+**propuesta, pendiente de revisión**): las partes `contract` (`ContractCard`) y `service`
+(`ServiceCard`) de un mensaje del asistente. Es un añadido puro (campos 8 y 9 de
+`ContentPart` y mensajes nuevos), así que no cambia nada en el cable: el servicio no las
+envía y rechaza un mensaje de usuario que las traiga (como cualquier parte que un cliente
+no puede enviar), y el visor web las ignora, como pide chat.md a un cliente que no las
+conoce. Si la ronda 12 cambia al aceptarse, se vuelve a copiar.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Make the Python stubs of service/app/ from service/proto/chat.proto (a copy of
-# docs/celaut/chat.proto of celaut-project/chatui). The stubs are not versioned: the
+# docs/celaut/chat.proto of celaut-project/superapp). The stubs are not versioned: the
 # Dockerfile makes them in a build stage, as Copa-ai/personal-nutrition does.
 #
 #   python3.11 -m venv .venv && .venv/bin/pip install -r service/requirements-dev.txt

@@ -3,6 +3,10 @@
 #
 #   blender  Blender 5.1 headless + the chat server (service/app), gRPC h2c on port 50051
 #   web      the viewer in the browser on port 8080: an HTTP gateway to the chat (web/)
+#   mcp      an MCP server (mcp/server.py) with the house tools of the chat, on
+#            http://localhost:8765/mcp (Streamable HTTP); stdio: docker compose run --rm -T mcp-stdio
+#   addon    (profile "addon", one-off) builds the Blender add-on from blender/, installs it in a
+#            headless Blender and uses its operators: docker compose run --rm addon
 #
 # The repository is mounted on /src: an edit of the code restarts the server, with no rebuild.
 # The renders (PNG, .blend, JSON, .glb) go to ./out/<date-time>/render-NNN/.
@@ -63,3 +67,50 @@ services:
     depends_on:
       - blender
     init: true
+
+  mcp:
+    # The image of the blender service: the tools call service/app (the same code as the chat).
+    image: blender-architecture-dev
+    platform: linux/amd64
+    pull_policy: never
+    command: ["python3", "dev/reload.py", "service", "blender", "mcp", "--",
+              "python3", "mcp/server.py", "--http", "0.0.0.0:8765"]
+    environment:
+      OUT_DIR: /out/mcp
+      RENDER_THREADS: "0"
+    volumes:
+      - .:/src
+      - ./out:/out
+    ports:
+      # Only on this machine: the tools run Blender.
+      - "127.0.0.1:8765:8765"
+    depends_on:
+      - blender
+    init: true
+
+  # The same server on stdio, for an MCP client that starts its server as a command:
+  #   docker compose run --rm -T mcp-stdio
+  mcp-stdio:
+    image: blender-architecture-dev
+    platform: linux/amd64
+    pull_policy: never
+    profiles: ["stdio"]
+    command: ["sh", "-c", "export WORK_DIR=/out/mcp/stdio-$$(date +%Y%m%d-%H%M%S) && exec python3 mcp/server.py"]
+    environment:
+      RENDER_THREADS: "0"
+    volumes:
+      - .:/src
+      - ./out:/out
+    init: true
+
+  addon:
+    image: blender-architecture-dev
+    platform: linux/amd64
+    pull_policy: never
+    profiles: ["addon"]
+    command: ["sh", "dev/addon.sh"]
+    environment:
+      OUT_DIR: /out
+    volumes:
+      - .:/src:ro
+      - ./out:/out

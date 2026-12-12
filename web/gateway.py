@@ -9,6 +9,7 @@ A browser cannot speak gRPC, so this small server (Python standard library + grp
     POST /api/cancel           {"message_id": "..."}  -> cancel_message on the Connect stream
     GET  /files/<sha3>/<name>  FileService.DownloadFile of a file of the service
     GET  /out/<path>           ./out (read only): the renders of this and earlier runs
+    GET  /vendor/<path>        web/vendor: the 3D viewer (model-viewer), so the page needs no network
 
 The page shows the history, the render PNGs, the progress of a render, the links to the files
 (house.blend, house.json) and the glTF in a 3D viewer. The chat can also be a service on a
@@ -42,6 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 PROTO_DIR = os.environ.get("CHAT_PROTO_DIR", os.path.join(REPO, "service", "proto"))
 OUT_DIR = os.path.realpath(os.environ.get("OUT_DIR", "/out"))
+VENDOR_DIR = os.path.join(HERE, "vendor")
 sys.path.insert(0, PROTO_DIR)
 pb, rpc = grpc.protos_and_services("chat.proto")
 
@@ -261,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.download(path)
         if path.startswith("/out/"):
             return self.out_file(path)
+        if path.startswith("/vendor/"):
+            return self.vendor_file(path)
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
@@ -341,12 +345,24 @@ class Handler(BaseHTTPRequestHandler):
         with open(target, "rb") as handle:
             self.reply(200, handle.read(), self.mime(target))
 
+    def vendor_file(self, path):
+        """A file of web/vendor: the copy of model-viewer that the page loads."""
+        root = os.path.realpath(VENDOR_DIR)
+        target = os.path.realpath(os.path.join(root, unquote(path[len("/vendor/"):])))
+        if not target.startswith(root + os.sep) or not os.path.isfile(target):
+            return self.reply(404, {"error": "not found"})
+        with open(target, "rb") as handle:
+            self.reply(200, handle.read(), self.mime(target))
+
     @staticmethod
     def mime(name):
         if name.endswith(".glb"):
             return "model/gltf-binary"
         if name.endswith(".blend"):
             return "application/x-blender"
+        if name.endswith((".js", ".mjs")):
+            # A module script needs a JavaScript MIME type, whatever the system's mime.types says.
+            return "text/javascript; charset=utf-8"
         return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 

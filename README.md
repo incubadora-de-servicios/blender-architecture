@@ -916,8 +916,8 @@ Principios:
 
 ## Milestone 4 — AI
 
-* [ ] MCP server
-* [ ] House tools
+* [x] MCP server (mínimo: `mcp/server.py`, ver [Servidor MCP](#servidor-mcp))
+* [x] House tools (`create_house`, `get_house`, `modify_house`, `render_house`, `export_house`)
 * [ ] Room tools
 * [ ] Wall tools
 * [ ] Roof tools
@@ -1172,8 +1172,8 @@ Requisitos:
 * Opcional: añadir el addon de Blender y un servidor MCP al compose para probar
   también ese camino.
 
-Hecho: ver [Entorno de desarrollo](#entorno-de-desarrollo-docker-compose) (el addon y
-el servidor MCP en el compose quedan pendientes).
+Hecho: ver [Entorno de desarrollo](#entorno-de-desarrollo-docker-compose), incluidos el
+addon (`docker compose run --rm addon`) y el [servidor MCP](#servidor-mcp) (servicio `mcp`).
 
 ---
 
@@ -1202,8 +1202,9 @@ walls, roof, windows, doors y el addon de Blender.
 
 Extras del MVP (§2): terreno plano básico y árboles low-poly instanciados.
 
-**Todavía NO**: MCP (§17 dice explícitamente que va al final), paredes de
-piedra con Geometry Nodes, animación, tejados a cuatro aguas.
+**Todavía NO**: paredes de piedra con Geometry Nodes, animación, tejados a cuatro
+aguas. El MCP (§17) tiene un primer servidor mínimo sobre el código del chat
+([Servidor MCP](#servidor-mcp)).
 
 ![small_house](docs/preview_small_house.png)
 ![cottage](docs/preview_cottage.png)
@@ -1238,9 +1239,20 @@ blender --background --python build_house.py -- examples/cottage.json \
 
 ### Instalar el addon
 
-`Edit > Preferences > Add-ons > Install…` y selecciona la carpeta
-`blender/addon/` (incluye `bl_info` y `blender_manifest.toml`, así que
-funciona con el sistema clásico y con las extensiones de 4.2+).
+El addon es el paquete `blender/` entero (`blender/addon/` es solo su interfaz: los
+operadores usan `blender/geometry` y `blender/model`). `blender/__init__.py` tiene
+`bl_info` (sistema clásico) y `blender/blender_manifest.toml` el manifiesto de las
+extensiones de 4.2+. El zip lo hace el propio Blender:
+
+```bash
+docker compose run --rm addon     # -> out/addon/ai_glade_house-0.1.0.zip (y lo prueba)
+# o, con Blender instalado:
+blender --command extension build --source-dir blender --output-dir out/addon
+```
+
+En Blender: `Edit > Preferences > Get Extensions > Install from Disk…` y elige el zip.
+(Instalar la carpeta `blender/addon/` sola no funciona: Blender 5.1 falla con
+`attempted relative import beyond top-level package`.)
 
 El panel aparece en el viewport 3D, barra lateral `N`, pestaña **AI GLADE**:
 ajusta ancho/fondo/plantas/pitch y pulsa **Generate House**. `Load JSON`
@@ -1283,9 +1295,13 @@ docker compose up          # la primera vez construye la imagen (unos minutos)
 
 ```text
 docker-compose.yml
- ├── celaut    solo construye la imagen del servicio Celaut (.service/Dockerfile, sin cambios)
- ├── blender   esa imagen + pytest y grpcio-tools (dev/Dockerfile): servidor de chat en :50051
- └── web       la misma imagen: pasarela HTTP del chat y visor en :8080 (web/)
+ ├── celaut     solo construye la imagen del servicio Celaut (.service/Dockerfile, sin cambios)
+ ├── blender    esa imagen + pytest y grpcio-tools (dev/Dockerfile): servidor de chat en :50051
+ ├── web        la misma imagen: pasarela HTTP del chat y visor en :8080 (web/)
+ ├── mcp        la misma imagen: servidor MCP (mcp/server.py) en http://localhost:8765/mcp
+ ├── mcp-stdio  (perfil stdio) el mismo servidor por stdio: docker compose run --rm -T mcp-stdio
+ └── addon      (perfil addon) construye el addon, lo instala en Blender sin pantalla y usa sus
+                operadores: docker compose run --rm addon
 ```
 
 * **blender**: Blender 5.1.2 sin pantalla y el servidor de chat (`service/app`), con
@@ -1301,12 +1317,24 @@ docker-compose.yml
   compilar) muestra el historial, la tabla (`html`) y el formulario (`keyboard`) de cada
   respuesta, las sugerencias, el progreso del render, los PNG, los enlaces de descarga de
   `house.png`, `house.json`, `house.blend` y `house.glb` (por `FileService.DownloadFile`)
-  y un visor 3D del glTF (`<model-viewer>`, se carga desde un CDN).
+  y un visor 3D del glTF (`<model-viewer>` 4.0.0, copiado en `web/vendor/model-viewer/`
+  con su licencia y servido por la pasarela: la página funciona sin red).
 * **./out**: cada arranque del servidor escribe en `out/<fecha-hora>/render-NNN/`
   (`house.png`, `house.json`, `house.blend`, `house.glb`). La página lo lista en
   `http://localhost:8080/out/`. Los archivos son del usuario dueño del repositorio, no de
   root.
 * Los stubs de `chat.proto` se generan al arrancar en `service/app/` (no se versionan).
+* **mcp**: el [servidor MCP](#servidor-mcp) con las herramientas de la casa. Usa el mismo
+  código que el chat (`service/app/architect.py` y `render.py`), se reinicia al guardar un
+  `.py` como el chat y deja sus render en `out/mcp/<fecha-hora>/`. Solo escucha en
+  `127.0.0.1` (las herramientas ejecutan Blender).
+* **addon** (`docker compose run --rm addon`, `dev/addon.sh`): el camino del addon de
+  Blender, sin pantalla. Construye la extensión con `blender --command extension build`
+  (`out/addon/ai_glade_house-0.1.0.zip`, la que se instala en un Blender de escritorio), la
+  valida, la instala en un Blender limpio como lo haría un usuario y usa sus operadores
+  (`dev/addon.py`): valores del panel → **Generate House**, **Save JSON**, **Load JSON**
+  (`examples/cottage.json` y el JSON guardado), un render borrador con Cycles y **Clear**.
+  Deja `addon_house.json`, `.png`, `.blend` y el log en `out/addon/<fecha-hora>/`.
 
 ![visor web](docs/preview_compose_web.png)
 
@@ -1314,9 +1342,10 @@ Tests, con Blender de verdad:
 
 ```bash
 docker compose run --rm blender pytest
-# service/tests y tests: 82 passed, incluidos los 33 tests de geometría dentro de
-# Blender (tests/test_in_blender.py) y un render borrador real con glTF
-# (service/tests/test_blender_render.py); sin Blender esos dos se saltan
+# service/tests, tests, web/tests y mcp/tests: 102 passed, incluidos los 33 tests de
+# geometría dentro de Blender (tests/test_in_blender.py), un render borrador real con glTF
+# (service/tests/test_blender_render.py), el addon construido e instalado en Blender
+# (tests/test_addon_in_blender.py) y un render del servidor MCP; sin Blender esos se saltan
 ```
 
 Otras órdenes útiles:
@@ -1327,6 +1356,45 @@ docker compose run --rm blender blender --background --python build_house.py -- 
 docker compose run --rm -p 50052:50051 celaut     # la imagen Celaut tal cual, como en un nodo
 CHAT_ADDR=localhost:9000 python3 web/gateway.py   # el visor contra un servicio en un nodo (nodo tunnel)
 ```
+
+### Servidor MCP
+
+`mcp/server.py` expone la casa del chat como herramientas MCP. Es una capa fina (§17:
+`MCP → Python → Blender`): las herramientas llaman al código del servicio de chat, no a una
+copia. `service/app/architect.py` cambia y valida la casa con las mismas reglas y límites que
+una frase del chat (`Architect.change`, `load`, `revert`; las frases y las herramientas usan
+las mismas funciones `set_*`) y `service/app/render.py` ejecuta `build_house.py` en Blender
+sin pantalla. Solo la biblioteca estándar de Python: JSON-RPC 2.0 de MCP por stdio o por
+Streamable HTTP (respuestas JSON, sin flujo SSE del servidor; `GET /mcp` da 405).
+
+| Herramienta | Qué hace |
+|---|---|
+| `get_house` | resumen y JSON de la casa (`mcp/schemas/house_schema.json`) |
+| `create_house` | casa nueva (10 × 8 m) o un ejemplo (`small_house`, `cottage`, `medieval_house`) + cambios |
+| `modify_house` | `width`, `depth`, `area`, `floors`, `rooms`, `bedrooms`, `floor_height`, `roof_pitch`, `style`, `stone_walls`, `trees`, `seed`, `add_windows`, `remove_windows`, `name`; si un cambio no valida, la casa no cambia y la herramienta da error |
+| `set_house_json` | carga un JSON de casa |
+| `undo` | deshace el último cambio |
+| `render_house` | render `draft` / `normal` / `high` (Cycles, CPU): rutas de `house.png`, `.json`, `.blend`, `.glb` y el PNG en la respuesta |
+| `export_house` | `json` (sin Blender), `blend` y `glb` (de un render borrador) |
+
+Una casa por cliente: por stdio hay una; por HTTP cada sesión (`Mcp-Session-Id`) tiene la
+suya. Las rutas de los archivos son las del contenedor: `/out/…` es `./out/…`.
+
+Conectar un cliente MCP, con `docker compose up` en marcha:
+
+```jsonc
+// Streamable HTTP
+{ "mcpServers": { "blender-architecture": { "type": "http", "url": "http://localhost:8765/mcp" } } }
+
+// stdio: el cliente arranca el servidor en un contenedor (no hace falta `up`)
+{ "mcpServers": { "blender-architecture": {
+    "command": "docker",
+    "args": ["compose", "--project-directory", "/ruta/a/blender-architecture",
+             "run", "--rm", "-T", "mcp-stdio"] } } }
+```
+
+Sin Docker, con Blender en el `PATH` (o `BLENDER_BIN`): `python3 mcp/server.py` (stdio) o
+`python3 mcp/server.py --http 127.0.0.1:8765`; los render van a `out/mcp/` (o `WORK_DIR`).
 
 Requisitos: Docker con Compose v2 y buildx 0.17 o más reciente (la imagen `blender` se
 construye encima de la del servicio con `additional_contexts: service:celaut`).
@@ -1431,4 +1499,11 @@ PATH=$PWD/.venv/bin:$PATH sh service/gen_proto.sh
 ```
 
 `service/proto/chat.proto` es una copia de `docs/celaut/chat.proto` de superapp
-(master f43d603); si la especificación cambia, se copia el archivo entero.
+(master 9e5501f0, el archivo cambió por última vez en a495fbb6); si la especificación
+cambia, se copia el archivo entero. Esa copia ya trae la ronda 12 de chat.md (§5.9,
+**propuesta, pendiente de revisión**): las partes `contract` (`ContractCard`) y `service`
+(`ServiceCard`) de un mensaje del asistente. Es un añadido puro (campos 8 y 9 de
+`ContentPart` y mensajes nuevos), así que no cambia nada en el cable: el servicio no las
+envía y rechaza un mensaje de usuario que las traiga (como cualquier parte que un cliente
+no puede enviar), y el visor web las ignora, como pide chat.md a un cliente que no las
+conoce. Si la ronda 12 cambia al aceptarse, se vuelve a copiar.

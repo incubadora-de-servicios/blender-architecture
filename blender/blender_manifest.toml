@@ -14,3 +14,13 @@ license = [
 blender_version_min = "4.2.0"
 
 tags = ["Add Mesh", "Geometry Nodes"]
+
+# Load JSON / Save JSON read and write the house model.
+[permissions]
+files = "Load and save the house model as JSON"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "*.pyc",
+]

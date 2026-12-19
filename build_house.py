@@ -29,6 +29,12 @@ from blender.geometry import common, generator  # noqa: E402
 from blender.model import House, ValidationError  # noqa: E402
 
 
+#: Camera elevation of the render, and of the --interior cutaway (degrees), its zoom.
+CAMERA_DEFAULT = 30.0
+INTERIOR_ANGLE = 62.0
+INTERIOR_ZOOM = 1.2
+
+
 def parse_args(argv=None):
     argv = argv if argv is not None else sys.argv
     args = argv[argv.index("--") + 1 :] if "--" in argv else []
@@ -55,7 +61,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--camera-angle",
         type=float,
-        default=30.0,
+        default=CAMERA_DEFAULT,
         help="camera elevation in degrees (diorama 3/4 view)",
     )
     parser.add_argument(
@@ -63,6 +69,12 @@ def parse_args(argv=None):
         type=float,
         default=1.0,
         help="move the camera closer (2 = half the distance), for close-ups",
+    )
+    parser.add_argument(
+        "--interior",
+        action="store_true",
+        help="a cutaway to see inside: the roof and the upper floors are not rendered, the "
+        "camera is higher (%g degrees unless --camera-angle) and closer" % 62.0,
     )
     parser.add_argument(
         "--no-environment",
@@ -259,8 +271,17 @@ def main() -> int:
         print(f"[build_house]   {kind:12s} {len(objects):4d} object(s)")
     print(f"[build_house]   {'TOTAL':12s} {len(bpy.data.objects):4d} object(s)")
 
+    if args.interior:
+        # a cutaway: no roof, no upper floors, from higher up (README: see the furniture)
+        from blender.interior import furniture as furniture_mod
+
+        hidden = furniture_mod.cutaway(house, scene)
+        print(f"[build_house] cutaway: {len(hidden)} object(s) hidden from the render")
     rig = generator.setup_camera_and_light(
-        house, scene=scene, angle_deg=args.camera_angle, zoom=args.zoom
+        house, scene=scene,
+        angle_deg=args.camera_angle if not args.interior or args.camera_angle != CAMERA_DEFAULT
+        else INTERIOR_ANGLE,
+        zoom=args.zoom if not args.interior or args.zoom != 1.0 else INTERIOR_ZOOM,
     )
     print(
         f"[build_house] camera at "

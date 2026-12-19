@@ -48,6 +48,8 @@ demand is reported, not checked.
 
 from __future__ import annotations
 
+from ..model import stairs
+
 import math
 from typing import Dict, List
 
@@ -166,7 +168,9 @@ def heat_capacity(h, env: Envelope) -> float:
         inner = sum(w.length for w in f.walls() if not w.exterior) * float(f.height)
         cm += inner * (inner_capacity(c.interior_wall, False) + inner_capacity(c.interior_wall, True))
     for f in floors[1:]:
-        cm += f.area * (inner_capacity(c.intermediate_floor, False) + inner_capacity(c.intermediate_floor, True))
+        # the openings of the stairs are not floor (blender/model/stairs.py)
+        slab = f.area - stairs.opening_area(h, f.level)
+        cm += slab * (inner_capacity(c.intermediate_floor, False) + inner_capacity(c.intermediate_floor, True))
     return cm
 
 

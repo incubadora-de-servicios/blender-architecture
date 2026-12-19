@@ -69,6 +69,9 @@
   .toast.show { opacity:1; } .toast.err { border-left-color:#c55; }
   .sel { position:absolute; left:12px; bottom:16px; background:rgba(255,252,246,.92); color:#43392c; border-radius:10px; padding:5px 10px; font-size:12px; display:none; gap:8px; align-items:center; box-shadow:0 2px 10px rgba(60,50,30,.18); }
   .sel button { border:0; background:#f3d6cf; color:#8c3328; border-radius:6px; padding:2px 8px; cursor:pointer; font:12px system-ui, sans-serif; }
+  .sel .pal { display:flex; flex-wrap:wrap; gap:4px; max-width:560px; }
+  .sel .pal button, .sel button.furnish { background:#e7efdc; color:#35512a; }
+  .sel select { font:12px system-ui, sans-serif; border:1px solid #d6c9b1; border-radius:6px; background:#fffaf0; color:#43392c; }
   /* the command box: one line in the header, its last answers over the top of Blender */
   #cmd { display:flex; gap:4px; align-items:center; flex:0 1 520px; min-width:220px; }
   #cmd.hidden { display:none; }
@@ -125,13 +128,15 @@
         <button class="rooftype" data-roof="hip" title="tejado a cuatro aguas (todos los aleros en pendiente)">4 aguas</button>
         <button class="rooftype" data-roof="flat" title="tejado plano">Plano</button>
         <span class="levels" id="levels" title="planta en la que se dibuja y se elige (las de abajo se ven transparentes)"></span>
+        <button id="b-interior" title="el interior: sin tejado, las paredes cortadas, la planta elegida (Casa: la baja); arrastra los muebles (R gira, Supr borra), clic en una habitación: su paleta"><span>▤</span>Interior</button>
+        <button id="b-furnish" title="amueblar la casa (los muebles automáticos de cada habitación, y las puertas interiores que falten)"><span>🛋</span>Amueblar</button>
         <i class="sep"></i>
         <button id="b-undo" title="deshacer (Ctrl+Z)"><span>↶</span></button>
         <button id="b-redo" title="rehacer (Ctrl+Shift+Z)"><span>↷</span></button>
         <i class="sep"></i>
         <button id="b-render" title="un render borrador con Blender (Cycles): sale en Ficheros"><span>📷</span>Render</button>
       </div>
-      <div class="sel" id="sel"><span id="seltext"></span><button id="seldel" title="Supr">Borrar</button></div>
+      <div class="sel" id="sel"><span id="seltext"></span><span id="selextra"></span><button id="seldel" title="Supr">Borrar</button></div>
       <div class="toast" id="toast"></div>
     </div>
     <iframe id="vnc" title="Blender" allow="clipboard-read; clipboard-write"></iframe>
@@ -146,6 +151,8 @@
 <script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
 <script type="module">
 import { Builder } from "./builder/app.js";
+import * as F from "./builder/furniture.js";
+import * as S from "./builder/stairs.js";
 // noVNC of the editor through the gateway (same host and port as this page)
 const vnc = "novnc/vnc.html?autoconnect=1&reconnect=1&resize=remote&show_dot=1&path=novnc/websockify";
 document.getElementById("full").href = vnc;
@@ -300,6 +307,13 @@ for (const b of document.querySelectorAll(".tools [data-tool]")) b.onclick = () 
 for (const b of document.querySelectorAll(".tools .style")) b.onclick = () => builder.setStyle(b.dataset.style);
 for (const b of document.querySelectorAll(".tools .rooftype")) b.onclick = () => builder.setRoofType(b.dataset.roof);
 document.getElementById("b-roof").onclick = (e) => e.currentTarget.classList.toggle("on", builder.toggleRoof());
+// the interior: the cutaway view (of the floor of the floor selector; Casa = the ground floor), Amueblar (auto_furnish)
+document.getElementById("b-interior").onclick = (e) => { e.currentTarget.classList.toggle("on", builder.toggleCutaway()); builder.select(null); };
+document.getElementById("b-furnish").onclick = async () => {
+  if (!builder.cutaway) { builder.toggleCutaway(true); document.getElementById("b-interior").classList.add("on"); }
+  const sel = builder.selection;
+  await builder.furnish(sel && sel.kind === "room" ? sel.name : null, sel && sel.kind === "room" ? sel.level : builder.level);
+};
 document.getElementById("b-undo").onclick = () => builder.undo();
 // Render: the sentence "render borrador" of the command box (the MCP server renders a draft in Blender);
 // the panel of the files opens on it
@@ -307,7 +321,7 @@ document.getElementById("b-render").onclick = async (e) => {
   const button = e.currentTarget;
   button.disabled = true;
   say({ changes: ["render en Blender…"] });
-  try { await send({ text: "render borrador" }); } finally { button.disabled = false; }
+  try { await send({ text: builder.cutaway ? "render borrador del interior" : "render borrador" }); } finally { button.disabled = false; }
   await files();
   if (!open) document.getElementById("toggle").click();
 };
@@ -316,12 +330,61 @@ const selBox = document.getElementById("sel");
 document.getElementById("design").addEventListener("selection", (e) => {
   const s = e.detail;
   selBox.style.display = s ? "flex" : "none";
+  const extra = document.getElementById("selextra");
+  extra.innerHTML = "";
   if (!s) return;
   const f = builder.house.floors.find((x) => x.level === s.level);
   const r = s.kind === "room" && f.rooms.find((x) => x.name === s.name);
   document.getElementById("seltext").textContent = s.kind === "room" ? `${s.name} · ${+r.width.toFixed(2)} × ${+r.depth.toFixed(2)} m`
+    : s.kind === "piece" ? `${F.spec(s.type).es} (${s.id}) en ${s.room} · arrástralo · R gira`
+    : s.kind === "stair" ? `${S.NAMES[s.type][1]} (${s.id}) en ${s.room} · arrástrala · R gira`
     : s.kind === "wall" ? `pared ${s.id} · arrástrala para moverla` : `${s.kind === "window" ? "ventana" : "puerta"} en ${s.wall} · arrástrala por la pared`;
   document.getElementById("seldel").style.display = s.kind === "wall" ? "none" : "";
+  if (s.kind === "room" && builder.cutaway) {  // the palette of the room: its kind, its pieces, Amueblar
+    const info = builder.interior && builder.interior.rooms.find((x) => x.room === s.name && x.level === s.level);
+    const kind = info ? info.kind : "other";
+    const select = document.createElement("select");
+    select.title = "qué es esta habitación (sus muebles automáticos)";
+    select.innerHTML = Object.entries(F.KIND_NAMES).map(([k, n]) => `<option value="${k}"${k === kind ? " selected" : ""}>${n}</option>`).join("");
+    select.onchange = () => builder.setKind(s.name, select.value, s.level);
+    const pal = document.createElement("span");
+    pal.className = "pal";
+    for (const t of F.KIND_TYPES[kind] || []) {
+      const b = document.createElement("button");
+      b.textContent = "+ " + F.spec(t).es;
+      b.dataset.type = t;
+      b.onclick = () => builder.addPiece(t, s.name, s.level);
+      pal.append(b);
+    }
+    const furnish = document.createElement("button");
+    furnish.className = "furnish";
+    furnish.textContent = "Amueblar";
+    furnish.title = "los muebles automáticos de esta habitación (sustituyen a los puestos a mano)";
+    furnish.onclick = () => builder.furnish(s.name, s.level);
+    extra.append(select, pal, furnish);
+    if (info && info.missing.length) extra.append(` no caben: ${info.missing.map((t) => F.spec(t).es).join(", ")}`);
+    if (builder.house.floors.some((x) => x.level === s.level + 1)) {  // a stair up to the next floor
+      const st = document.createElement("span");
+      st.className = "pal stairs";
+      for (const t of S.TYPES) {
+        const b = document.createElement("button");
+        b.textContent = "+ " + S.NAMES[t][1];
+        b.dataset.stair = t;
+        b.title = "una escalera hasta la planta de arriba (con su hueco); el servidor la pone donde cabe";
+        b.onclick = () => builder.addStair(t, s.name, s.level);
+        st.append(b);
+      }
+      extra.append(st);
+    }
+  }
+  if (s.kind === "stair") {  // its type
+    const select = document.createElement("select");
+    select.id = "stairtype";
+    select.title = "el tipo de escalera (en su sitio si cabe; si no, donde quepa en la habitación)";
+    select.innerHTML = S.TYPES.map((t) => `<option value="${t}"${t === s.type ? " selected" : ""}>${S.NAMES[t][1]}</option>`).join("");
+    select.onchange = () => builder.setStairType(s.id, select.value);
+    extra.append(select);
+  }
 });
 document.getElementById("seldel").onclick = () => builder.remove();
 function tab(blender) {

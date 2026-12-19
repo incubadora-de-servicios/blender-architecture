@@ -5,6 +5,7 @@ the CLI, the tests and (later) MCP all talk to.
 """
 
 from .house import (
+    Furniture,
     Door,
     Floor,
     House,
@@ -17,6 +18,7 @@ from .house import (
 )
 
 __all__ = [
+    "Furniture",
     "Door",
     "Floor",
     "House",

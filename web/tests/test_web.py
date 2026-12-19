@@ -400,12 +400,19 @@ def test_the_js_fixtures_are_the_python_model():
     spec.loader.exec_module(make)
     with open(make.FIXTURE) as handle:
         assert json.load(handle) == json.loads(json.dumps(make.build())), "run python3 web/tests/make_fixtures.py"
+    with open(make.FURNITURE) as handle:
+        assert json.load(handle) == json.loads(json.dumps(make.build_furniture())), \
+            "run python3 web/tests/make_fixtures.py"
+    with open(make.STAIRS) as handle:
+        assert json.load(handle) == json.loads(json.dumps(make.build_stairs())), \
+            "run python3 web/tests/make_fixtures.py"
 
 
 @pytest.mark.skipif(not shutil.which(os.environ.get("NODE", "node")), reason="no node")
 def test_the_js_unit_tests():
     """web/tests/builder.test.mjs with node (the model, the snapping, the commands, the mesh)."""
-    out = subprocess.run([shutil.which(os.environ.get("NODE", "node")), "--test", os.path.join(HERE, "builder.test.mjs")],
+    out = subprocess.run([shutil.which(os.environ.get("NODE", "node")), "--test", os.path.join(HERE, "builder.test.mjs"),
+                          os.path.join(HERE, "furniture.test.mjs"), os.path.join(HERE, "stairs.test.mjs")],
                          capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-2000:]
 

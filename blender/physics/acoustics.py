@@ -190,8 +190,9 @@ def study(h) -> Dict:
                           + ABSORPTION.get(_inner(c.interior_wall), 0.05) * max(0.0, inner)
                           + ALPHA_WINDOW * glass + ALPHA_DOOR * doors)
             t = 0.16 * volume / absorption
-            protected = not NOT_PROTECTED.search(room.name)
-            bedroom = bool(BEDROOM.search(room.name))
+            room_type = room.kind if room.kind is not None else room.name
+            protected = not NOT_PROTECTED.search(room_type)
+            bedroom = bool(BEDROOM.search(room_type))
             entry = {"room": room.name, "level": f.level, "volume": round(volume, 1),
                      "protected": protected, "kind": "dormitorio" if bedroom else "estancia",
                      "absorption": round(absorption, 2), "t": round(t, 2)}

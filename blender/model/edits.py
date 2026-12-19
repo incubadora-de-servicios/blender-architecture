@@ -1200,6 +1200,8 @@ def snap(h, grid=1000.0):
     h.width = round(float(h.width) * grid) / grid
     h.depth = round(float(h.depth) * grid) / grid
     construction.apply(h)  # new floors too: the walls are as thick as their assemblies
+    interior_edits.fit(h)  # the furniture placed by hand stays inside its room
+    stair_edits.fit(h)  # a stair whose room or floors are gone goes too
 
 
 def check_side(value):
@@ -1297,3 +1299,13 @@ def set_rooms(h, n, bedrooms, lang):
         ends = (("west", row[0]), ("east", row[-1])) if along_x else (("south", row[0]), ("north", row[-1]))
         for end, name in ends:
             f.windows.append(Window(wall=level + name + ":" + end, position=0.5))
+
+
+# the interior (blender/interior/edits.py): room kinds and furniture are tools too
+from ..interior import edits as interior_edits  # noqa: E402
+from ..interior.edits import (add_furniture, auto_furnish, clear_furniture,  # noqa: E402,F401
+                              move_furniture, remove_furniture, set_room_kind)
+
+# the stairs (blender/model/stair_edits.py)
+from . import stair_edits  # noqa: E402
+from .stair_edits import add_stair, move_stair, remove_stair, set_stair_type  # noqa: E402,F401

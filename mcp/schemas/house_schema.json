@@ -23,9 +23,31 @@
     "roof": { "$ref": "#/$defs/roof" },
     "terrain": { "$ref": "#/$defs/terrain" },
     "construction": { "$ref": "#/$defs/construction" },
-    "site": { "$ref": "#/$defs/site" }
+    "site": { "$ref": "#/$defs/site" },
+    "stairs": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/stair" },
+      "description": "Stairs from a room of one floor up to the next (blender/model/stairs.py). The floor above gets an opening over each one. Absent: no stairs."
+    }
   },
   "$defs": {
+    "stair": {
+      "type": "object",
+      "required": ["type", "room", "x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$", "default": "stair" },
+        "type": { "type": "string", "enum": ["straight", "L", "U", "spiral"], "description": "straight; L: a landing, the second flight turning left; U: a landing, the second flight back beside the first; spiral: wedge treads around a column." },
+        "room": { "type": "string", "minLength": 1, "description": "The room of from_level it stands in." },
+        "from_level": { "type": "integer", "minimum": 0, "default": 0 },
+        "to_level": { "type": "integer", "minimum": 1, "description": "from_level + 1." },
+        "x": { "type": "number", "description": "Centre of its footprint (of a spiral: its column), metres from the room's south-west corner." },
+        "y": { "type": "number" },
+        "rotation": { "type": "number", "minimum": 0, "exclusiveMaximum": 360, "default": 0, "description": "Degrees counter-clockwise; 0: the first flight climbs north (+y)." },
+        "width": { "type": "number", "minimum": 0.6, "maximum": 1.6, "description": "Clear width of the flights (of the treads of a spiral). Default 0.9 (spiral 0.8)." }
+      }
+    },
     "house": {
       "type": "object",
       "required": ["width", "depth"],
@@ -75,6 +97,11 @@
           "minimum": 0,
           "default": 0,
           "description": "Drives the terrain, the path, the zones and where the vegetation stands. Same seed => same scene."
+        },
+        "furnished": {
+          "type": "boolean",
+          "default": false,
+          "description": "The interior layer (blender/interior/): every room has furniture, the automatic layout of its kind unless the room has its own 'furniture' list. Off: empty rooms."
         }
       }
     },
@@ -135,7 +162,35 @@
           "minItems": 3,
           "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
           "description": "Corners [x, y] of a polygon room, counter-clockwise (a clockwise list is turned), absolute metres. Missing = the rectangle. Angled edges make walls with ids L<level>_<room>:e<i> (i = the edge's index)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["living", "kitchen", "dining", "bedroom", "bathroom", "hall", "garage", "office", "storage", "porch", "other"],
+          "description": "What the room is for: it chooses its automatic furniture. Absent: from its name (cocina, dormitorio, bano... in Spanish or English); other: no automatic furniture."
+        },
+        "furniture": {
+          "type": "array",
+          "maxItems": 40,
+          "items": { "$ref": "#/$defs/furniture" },
+          "description": "The pieces of this room placed by hand (or kept after an edit); [] = empty. Absent: the automatic layout of its kind when the house is furnished."
         }
+      }
+    },
+    "furniture": {
+      "type": "object",
+      "required": ["type", "x", "y"],
+      "additionalProperties": false,
+      "description": "A piece of furniture (blender/interior/catalogue.py). (x, y) is the centre of its footprint in the room's own coordinates (from the room's (x, y): the south-west corner of a rectangle, of the bounding box of a polygon room).",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$", "description": "Unique in its room (bed, counter_2); default its type." },
+        "type": { "type": "string", "enum": ["armchair", "bathtub", "bed", "bed_single", "bench", "bookshelf", "car", "coat_rack", "coffee_table", "counter", "desk", "dining_table", "fridge", "island", "nightstand", "plant", "shelf", "shower", "sideboard", "sink", "sofa", "stove", "toilet", "tv_unit", "wardrobe", "washbasin", "workbench"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "rotation": { "type": "number", "minimum": 0, "exclusiveMaximum": 360, "default": 0, "description": "Degrees counter-clockwise; 0: its front faces north (+y), its back against a south wall. 0, 90, 180, 270 against the walls of a rectangle; any angle (to 0.001) against an angled wall of a polygon room." },
+        "width": { "type": "number", "minimum": 0.2, "maximum": 6, "description": "Along its front (default: of its type)." },
+        "depth": { "type": "number", "minimum": 0.2, "maximum": 6, "description": "From its back to its front." },
+        "height": { "type": "number", "minimum": 0.2, "maximum": 6 },
+        "parent": { "type": "string", "description": "The id of the piece it goes with (a nightstand: its bed): they may share the free space in front of them." }
       }
     },
     "opening": {

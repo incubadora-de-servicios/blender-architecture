@@ -1483,6 +1483,11 @@ cottage) y se manda al soltar:
 | clic + Supr (o *Borrar*) | borra la habitación, ventana o puerta elegida | `delete_room` / `remove_*` |
 | ↶ ↷, Ctrl+Z / Ctrl+Shift+Z | deshacer / rehacer en el historial de la casa | — |
 | 📷 Render | un render borrador en Blender (unos segundos); sale en *Ficheros* | la frase "render borrador" de la caja de órdenes |
+| ▤ Interior | la vista en corte: sin tejado, las paredes cortadas a 1,15 m, la planta del selector Casa · P0 · P1 (Casa: la baja; las de abajo transparentes); se llega a los muebles | — |
+| 🛋 Amueblar | los muebles automáticos de toda la casa (o de la habitación elegida) y las puertas interiores que falten | `auto_furnish` |
+| arrastrar un mueble (vista Interior) | lo mueve: rejilla de 5 cm, la espalda se pega a la pared cercana y se gira hacia ella, rojo donde no cabe; con su grupo (la cama con sus mesitas: todo o nada); a otra habitación también (un mueble solo, no un grupo) | `move_furniture` (otra habitación: `remove_furniture` + `add_furniture`) |
+| R / clic + Supr | gira 90° el mueble con su grupo, alrededor de su centro (al arrastrarlo o elegido) / lo borra con su grupo; arrastrado junto a una pared inclinada se pone de espaldas a ella, con su ángulo | `move_furniture rotation` / `remove_furniture` |
+| clic en el suelo de una habitación (vista Interior) | su paleta: qué es (salón, cocina…), *+ mueble* de su tipo, *Amueblar* esa habitación, lo que no cabe | `set_room_kind` / `add_furniture` / `auto_furnish` |
 | botón derecho / central / rueda | girar / desplazar / zoom | — |
 
 ```text
@@ -2116,6 +2121,230 @@ docker compose run --rm blender pytest service/tests/test_intents.py service/tes
 
 ---
 
+## Interiores (habitaciones y muebles)
+
+![el cottage amueblado en la vista Interior: paredes cortadas, sin tejado](docs/preview_interior.png)
+
+`blender/interior/` es una capa propia (Python puro salvo las mallas), dentro del mismo modelo:
+
+**Decisiones de #23 (2026-12-16):** se enriquecerá el catálogo propio compartido por Blender
+y la vista web; **no** se integrarán armarios de Home Builder en esta capa (el addon sigue
+disponible en el editor). `create_house` **sigue sin muebles**: Amueblar / `auto_furnish` los
+activa explícitamente. #22 se fusionó el 2026-12-16 y ya no es un bloqueo para #23.
+
+Esta etapa incorpora el punto 5: luz y acústica usan `room.kind` cuando está indicado y
+solo recurren al nombre si falta. Conserva las fórmulas, los límites y la clasificación
+previos de cada estudio; no cambia las casas sin `kind` ni añade muebles por defecto.
+Las **escaleras** (decisión 3) van en su propia rama `stairs`, encima de `furniture-styles`
+(ver *Escaleras* abajo). El **movimiento de grupos** (punto 6:
+la cama con sus mesitas) va en su propia rama `furniture-groups`, encima de #23 (ver *Grupos*
+abajo), y el **estilo de los muebles** según la casa (punto 2) en `furniture-styles`, encima
+de esa (ver *Estilo de los muebles* abajo).
+
+* **Tipo de habitación** (`rooms[].kind`): `living`, `kitchen`, `dining`, `bedroom`,
+  `bathroom`, `hall`, `garage`, `office`, `storage`, `porch` u `other` (sin muebles). Sin
+  `kind`, sale del nombre en español o inglés (`cocina_2`, `dormitorio`, `baño`, `despacho`,
+  `garaje`, `recibidor`, `trastero`, `main` = salón…: `catalogue.kind_of`).
+* **Muebles**: `house.furnished` enciende la capa. Una habitación **sin** lista `furniture`
+  tiene la distribución automática de su tipo (derivada como las paredes: sigue a la
+  habitación si cambia de tamaño o se mueve una puerta); **con** lista (`[]` = vacía) tiene los
+  muebles puestos o movidos a mano: `{id, type, x, y, rotation, width?, depth?, height?,
+  parent?}`, (x, y) el centro en coordenadas de la habitación (desde su `x, y`: en una
+  habitación polígono, la esquina de su caja), `rotation` en grados (0, 90, 180, 270 en las
+  paredes de un rectángulo; cualquier ángulo, a 0,001°, contra una pared inclinada). El primer cambio a
+  mano de una habitación guarda sus muebles automáticos como su lista; `auto_furnish` la
+  devuelve a automática.
+* **Reglas** (`blender/interior/layout.py`, deterministas, sin azar): nada fuera de la
+  habitación ni encima de otro mueble; cada mueble deja libre su espacio delante (sentarse,
+  abrir, pasar) o alrededor (mesa, isla, coche); el **barrido de las puertas** (un cuadrado del
+  ancho de la puerta, a los dos lados de una puerta interior) siempre libre; **delante de una
+  ventana** nada más alto que su alféizar (una cama, un sofá, una encimera o un escritorio sí;
+  un armario o una nevera no). Por tipo:
+  dormitorio: cama de matrimonio contra la pared opuesta a la puerta, centrada, mesitas a los
+  lados, armario en una esquina de otra pared, escritorio bajo la ventana si hay sitio (una
+  habitación estrecha: cama individual); cocina: fregadero bajo la ventana, fuegos a ~1 m,
+  nevera en una esquina, encimeras en todo lo que queda de esa pared y un tramo en L, isla si
+  es grande (≥ 3,4 m de lado), si no una mesa; salón: sofá de cara a la ventana con mesa baja,
+  sillón y mueble de la tele enfrente, estantería, comedor si pasa de 30 m²; comedor: mesa con
+  sillas y aparador; baño: bañera (o ducha si es pequeño), inodoro, lavabo; recibidor,
+  despacho, garaje (coche + banco de trabajo), trastero (estantes), porche. Lo que no cabe se
+  dice (`missing`) y se intenta antes una versión más pequeña.
+* **Puertas interiores**: `auto_furnish` pone primero una puerta a cada habitación a la que no
+  se llega (desde las que tienen puerta a la calle; en una planta alta, desde la mayor, donde
+  llegaría la escalera), en la pared más larga que comparte con una a la que sí se llega
+  (`doors: false` no las pone). Los ejemplos no tenían ninguna. También en una pared
+  inclinada compartida.
+* **Habitaciones polígono** (una L, un mirador, una esquina cortada: docs/FREE_FORM.md): su
+  interior es el polígono de las caras interiores de sus paredes y tiene un lado por arista
+  (`e0`, `e1`…, en el orden de `points`). Las mismas reglas: un mueble de pared se apoya en
+  cualquier arista recta y **toma su ángulo** (su planta es entonces un rectángulo girado, no se
+  encaja a los ejes); «dentro», «solapa», el barrido de las puertas y el frente de las ventanas
+  se comprueban con esos polígonos (en una L nada cruza la esquina interior; el frente de una
+  ventana en una pared inclinada es un rectángulo girado). «La pared de enfrente» de una arista
+  es la que más la mira. Al cambiar la forma de la habitación sus muebles a mano se quedan
+  donde están en la casa (sus x, y se recalculan) y se quita el que quedaría fuera; lo que no
+  cabe se dice en `missing`. En la web el arrastre pega el mueble a la pared inclinada más
+  cercana (y a una segunda en una esquina); en Blender se gira la malla con su ángulo.
+* **Grupos** (`parent`): un mueble va con su «padre» (las mesitas con su cama, la mesa baja
+  con su sofá, los sillones con esa mesa). El grupo de un mueble es él y los que tienen
+  `parent` = él, y los de estos (el sofá: su mesa baja y los sillones de la mesa:
+  `layout.group`). **Mover, girar o quitar** un mueble lo hace con todo su grupo: los demás
+  guardan su sitio respecto a él y giran alrededor de su centro (`layout.moved_group`); el
+  grupo entero tiene que caber (dentro de la habitación, sin pisar otro mueble ni su espacio
+  libre, fuera de puertas y ventanas; los del grupo no se estorban entre sí) o **no se mueve
+  nada** (`layout.group_problem`); es una sola orden, un solo paso de deshacer. Un mueble del
+  grupo movido solo (una mesita) se mueve solo, con los suyos; sigue en el grupo mientras
+  quede cerca de su padre (a ≤ 0,6 m, `GROUP_REACH`, `layout.stays_with`) y si se aleja deja
+  el grupo (`parent` se borra). En la web arrastrar la cama (o girarla con R) muestra y guarda
+  el grupo entero (`furniture.js` `moveInRoom`, lo mismo que Python); un grupo no se lleva a
+  otra habitación (un mueble solo sí). La distribución automática pone el grupo junto, como
+  antes. Al cambiar la habitación de tamaño (`fit`) cada mueble se ajusta por separado.
+
+  ![arrastrando la cama: sus dos mesitas van con ella («cama + 2»)](docs/preview_furniture_group.png)
+
+* **Estilo de los muebles** (`house.style`, decisión 2 de #23): los muebles se visten con el
+  estilo de la casa, en Blender y en la vista 3D por igual (`shapes.boxes(tipo, w, d, h,
+  estilo)` ↔ `furniture.js` `boxes`, el mismo test de `furniture.json`, ahora con los cuatro
+  estilos). Nada más en el modelo: el estilo no se guarda en cada mueble, se lee de la casa al
+  construir; cambiar el estilo (`modify_house style`, los botones de la vista) es **una sola
+  orden y un solo paso de deshacer**, y los muebles (automáticos o puestos a mano) cambian con
+  ella.
+
+  | estilo | materiales | formas |
+  | --- | --- | --- |
+  | `cottage` | los de siempre: roble claro, tela azul gris, lino | las de siempre |
+  | `medieval` | roble oscuro, roble negro, lana roja, piel, lino crudo, hierro, losa de piedra | **bancos** en vez de sillas a los dos lados de la mesa de comedor, sobre caballetes; taburete en el escritorio; mesas, mesitas y bancos sobre dos tablas macizas; cabecero alto entre dos postes y pie de cama; sofá y sillón = escaño de madera con cojín; flejes de hierro en el armario |
+  | `modern` | **lacado blanco** (con brillo), grafito, fieltro gris, acero cepillado, cuarzo blanco | patas finas de metal (mesas, sofá, sillas, mesitas, bancos); sillas más finas; cama de plataforma sobre zócalo con cabecero tapizado bajo; armario y mesitas sin tiradores |
+  | `fantasy` | su paleta: miel, ciruela (el entramado), terciopelo verde azulado (los marcos), oro, rosa, latón, verde mar | patas gruesas; cabecero escalonado como un arco; sillas con cresta; cojín corrido en el respaldo del sofá |
+
+  Un estilo **no cambia el tamaño** de ningún mueble: sus cajas caben siempre en las del
+  cottage (ancho, fondo y alto; lo comprueban los tests), así que la distribución de cada tipo
+  de habitación es la misma en los cuatro estilos y no hace falta volver a encajar nada. El
+  único cambio de «tipo» (los bancos de la mesa medieval) está dentro de la propia mesa de
+  comedor, en la franja de sus sillas. Un estilo desconocido se viste de cottage. Los
+  materiales de un estilo son `<estilo>_<clave>` (`medieval_wood`…, `shapes.MATERIALS`, con
+  `FINISH` = brillo/metal propios); en Blender son `AIG_FURNITURE_<clave>`: el sombreador de
+  madera en el color del estilo (claves `FURNITURE`, `FRAME`) o uno liso. Cada objeto lleva
+  `aig_style`, y el `ping` del editor en vivo dice `scene.furniture_style`.
+
+  ![los cuatro estilos: el mismo comedor y dormitorio en cottage, medieval, moderno y fantasía](docs/preview_furniture_styles.png)
+
+  ![un despacho con una pared inclinada: escritorio, sillón y estantería de espaldas a ella](docs/preview_interior_polygon.png)
+
+Herramientas (MCP y órdenes estructuradas): `set_room_kind`, `auto_furnish` (`room` o toda la
+casa), `clear_furniture`, `add_furniture` (sin `x`/`y`: donde mejor cabe; sin `room`: en la
+primera habitación de un tipo que lo tiene), `move_furniture` (`x`/`y` o `dx`/`dy`,
+`rotation`; con su grupo), `remove_furniture` (`item`: su id o su tipo; con su grupo). Las salidas traen `interior`: cada
+mueble donde está (centro en la casa, giro, tamaño) y lo que no cupo. Frases:
+
+| frase | órdenes |
+| --- | --- |
+| amuebla la casa · furnish the house | `auto_furnish` |
+| amuebla el salón | `auto_furnish room=salon` |
+| pon una isla en la cocina | `add_furniture type=island room=cocina` |
+| añade una cama al dormitorio · add a bed to the bedroom | `add_furniture type=bed room=dormitorio` |
+| pon dos sillones en el salón | 2 × `add_furniture type=armchair` |
+| quita el sofá · remove the sofa | `remove_furniture item=sofa` |
+| mueve la cama 50 cm al oeste · gira la cama (con sus mesitas) | `move_furniture dx=-0.5` · `rotation` +90 |
+| el despacho es un dormitorio · the kitchen is a dining room | `set_room_kind kind=bedroom` |
+| vacía el salón · quita todos los muebles | `clear_furniture` |
+| render del interior | `render_house interior=true` |
+
+En Blender (`blender/interior/furniture.py`) cada mueble es una malla de pocas caras hecha de
+las mismas cajas que dibuja la web (`blender/interior/shapes.py` ↔ `web/builder/furniture.js`,
+iguales por el test de `web/tests/fixtures/furniture.json`), con materiales de la paleta
+(`FURNITURE` es el sombreador de madera de los suelos en roble claro, tela, lino, cerámica,
+metal, encimera…), `aig_type: furniture`; aparece con el suelo en la animación y va en el glTF.
+`render_house interior: true` (`build_house.py --interior`) hace un **corte**: sin tejado ni
+plantas altas en el render, cámara a 62°.
+
+## Escaleras
+
+Decisión 3 de #23: *"Escaleras: sí, con varios tipos (recta, en L, en U, de caracol) y hueco en
+el suelo de arriba."* Una escalera (`house.stairs[]`, `blender/model/stairs.py`) está en una
+habitación de una planta (`room`, `from_level`) y sube a la siguiente (`to_level` =
+`from_level + 1`). Como un mueble, tiene un centro `x`, `y` en la habitación (desde su esquina
+suroeste; la de su caja si es un polígono; en la de caracol, su columna) y un giro `rotation`
+(grados antihorarios; 0: el primer tramo sube hacia el norte), más `type` y `width` (ancho libre
+de los tramos; de los peldaños en la de caracol; 0,6 a 1,6 m, por defecto 0,9 y 0,8 la de
+caracol). Solo está en el JSON si hay alguna: **las casas viejas no cambian**.
+
+Todo lo demás sale de la altura entre plantas (la altura de la planta de abajo):
+
+* **Reglas** (CTE DB-SUA 4 y la mayoría de códigos): contrahuella ≤ 0,19 m, huella ≥ 0,25 m,
+  `2C + H = 0,63 m` (Blondel), 2 m de altura libre sobre los peldaños. Con 2,8 m: 15
+  contrahuellas de 0,187 m y huellas de 0,257 m (2C+H 0,630). En L y en U el descansillo es el
+  último peldaño del primer tramo (8 + 7). **De caracol** (vivienda): contrahuella ≤ 0,22 m,
+  huella ≥ 0,20 m en su línea de huella (el centro del peldaño), y cada vuelta sube al menos
+  2 m + el peldaño más grueso (0,12 m, piedra) sobre la de abajo: con 2,8 m y 0,8 de ancho, 13
+  peldaños de 0,215 m a 23,9° (una vuelta = 3,25 m).
+* **Tipos**: *recta* (un tramo); *en L* (un tramo hacia el norte, descansillo cuadrado, otro
+  hacia el oeste: gira a la izquierda; para la derecha, gírala o ponla en otro rincón); *en U*
+  (descansillo a lo ancho de los dos tramos, el segundo vuelve junto al primero con un ojo de
+  0,10 m); *de caracol* (peldaños en cuña alrededor de una columna de 0,08 m de radio, sube en
+  sentido antihorario desde el este, con una meseta arriba a ras del suelo de la planta).
+* **Hueco** (`hole`): en el suelo de arriba, sobre cada peldaño que no tendría 2 m libres hasta
+  la cara de abajo del forjado (0,12 m bajo el suelo de arriba): desde el primero así hasta
+  arriba (con 2,8 m, todos menos los 3 primeros); en la de caracol, un disco de 24 lados. Un
+  **antepecho** de 0,9 m lo rodea arriba salvo por donde se llega. La escalera lleva barandilla
+  (pasamanos a 0,9 m sobre las narices, balaustres con 10 cm libres).
+* **Encaja** (`problem`): dentro de su habitación (entre las caras interiores de sus paredes),
+  con 0,8 m libres delante del primer peldaño; fuera del barrido de las puertas; sin pisar otra
+  escalera ni su hueco; su hueco **dentro de una sola habitación de arriba** (nunca corta una
+  pared), fuera del barrido de sus puertas, con 0,8 m libres donde se llega; y los muebles
+  puestos a mano no estorban. `House.validate` lo comprueba (los muebles, las herramientas).
+* **Muebles**: la distribución automática deja libres la escalera, su zona de entrada, el hueco
+  y su zona de llegada (`stairs.zones` → `RoomPlan.blocked`); mover o añadir un mueble encima se
+  rechaza ("it would be in the way of the stairs"), y una escalera encima de un mueble puesto a
+  mano también.
+* **Al añadir plantas no se ponen escaleras**: `add_stair` es explícito. Sin `x`/`y` busca dónde
+  cabe mejor (contra las paredes, en un rincón, lejos de las puertas; los 4 giros si no se da
+  `rotation`); sin `room`, en un recibidor, un salón o la habitación más grande de la planta
+  (`level`, por defecto la baja). Quitar la planta de arriba o la habitación quita la escalera;
+  hacer la habitación demasiado pequeña se rechaza.
+
+Herramientas (MCP 1.2.0 y órdenes estructuradas, un paso de deshacer cada una): `add_stair`
+(`type`, `room`, `level`, `x`/`y`, `rotation`, `width`), `move_stair` (`item`, `x`/`y` o
+`dx`/`dy`, `rotation`, `room`: a otra habitación de la misma planta), `remove_stair`,
+`set_stair_type` (`type`, `width`: en su sitio si cabe, si no donde quepa en la habitación).
+Las salidas traen `stairs`: cada una donde está, sus reglas, huella, zonas libres, hueco y su
+área. Frases:
+
+| frase | órdenes |
+| --- | --- |
+| añade una escalera de caracol en el salón · add a spiral staircase in the living room | `add_stair type=spiral room=salon` |
+| pon una escalera en L · añade una escalera en U · añade una escalera (recta) | `add_stair type=L` · `U` · `straight` |
+| cambia la escalera a una en U · haz la escalera de caracol · change the stairs to a spiral | `set_stair_type type=U` · `spiral` |
+| mueve la escalera 50 cm al oeste · gira la escalera | `move_stair dx=-0.5` · `rotation` +90 |
+| quita la escalera · remove the stairs | `remove_stair` |
+
+**Blender** (`blender/geometry/stairs.py`): un objeto `AIG_stair_<id>` por escalera
+(`aig_type: stair`, `aig_stair`, `aig_level`: aparece con el suelo de su planta en la animación),
+hecho de sólidos (dos polígonos y sus caras) que da `stairs.pieces`: peldaños, tabicas,
+zancas, descansillo, columna y meseta de la de caracol, pasamanos, balaustres y el antepecho de
+arriba, en los materiales del **estilo** de la casa (los de los muebles): *cottage* madera con
+tabicas blancas y balaustres blancos; *medieval* bloques macizos de piedra y hierro forjado;
+*moderno* peldaños gruesos sin tabica sobre zancas grafito y barandilla de vidrio; *fantasía*
+madera miel, tabicas turquesa y latón. El suelo de la habitación de arriba es una losa con
+agujeros (`room.holed_slab_bmesh`: triangulada con `stairs.triangulate`, la misma que la web).
+El corte del interior (`render_house interior`) enseña la escalera de su planta.
+
+**Web**: `web/builder/stairs.js` es la misma geometría (reglas, planta, sólidos, dónde está, hueco,
+zonas, triangulación; `web/tests/fixtures/stairs.json` mantiene ambas iguales). El selector de
+planta (P1) enseña el hueco y la escalera de abajo en fantasma; en la paleta de una habitación
+(Interior, clic en la habitación) *+ escalera recta / en L / en U / de caracol* si hay planta
+encima; arrastra una escalera para moverla (pasos de 5 cm, también a otra habitación de su
+planta; roja donde no cabe), R la gira, Supr la quita, y con ella seleccionada un desplegable
+cambia su tipo. Todo pasa por `/api/build` (un paso de deshacer).
+
+**Física**: el hueco no es suelo útil: `envelope.floor_area` (y la inercia de los forjados de
+`energy`) resta su área; el volumen no cambia (el aire del hueco ya está dentro de la envolvente
+y el forjado que falta son centímetros). La envolvente no cambia (el hueco es interior). La
+acústica y la luz natural siguen tratando cada habitación por separado (el hueco las une; no
+se modela). EnergyPlus no cambia.
+
+![los cuatro tipos: recta, en L, en U y de caracol, con su hueco arriba](docs/preview_stairs.png)
+
 ## Construcción y emplazamiento
 
 `blender/model/construction.py` (Python puro) dice de qué está hecha la casa, dentro del mismo
@@ -2324,7 +2553,10 @@ tienen límites entre viviendas distintas (se dan como información).
   Por eso un SATE de EPS bajo un revoco fino pierde algún dB y un trasdosado de lana mineral
   gana. Por debajo de ~50 kg/m² la ley de masa se queda corta: se marca *ligero*.
 * **Fachada y cubierta de cada habitación protegida** (dormitorios y estancias; no cocinas,
-  baños, pasillos): `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
+  baños, pasillos): el uso viene de `room.kind`, con el nombre como respaldo solo si falta.
+  Se conserva la clasificación del estudio: `dining`, `office` y el uso genérico `other`
+  son estancias protegidas; `kitchen`, `bathroom`, `hall`, `garage`, `storage` y `porch` no.
+  `D2m,nT,Atr = R_A,tr + 10·lg(V / (6·T0·S))` (ec. 3.17 del DB-HR, sin
   transmisiones indirectas ni forma de fachada), con el R_A,tr de muro (R_A − 4), ventanas
   (sencillo 24, doble 28, bajo emisivo 29, triple 31 dBA) y puertas (20) combinado por áreas.
   Límite de la **tabla 2.1** según el ruido exterior `Ld` del emplazamiento (`set_site ld`; sin
@@ -2364,7 +2596,10 @@ viviendas, así que la referencia son las recomendaciones habituales.
   superficies y `R` su reflectancia media según el acabado interior (yeso pintado claro 0,7,
   baldosa 0,4, madera 0,3–0,4, vidrio 0,1…).
 * **Mínimos** de BS 8206-2: cocinas 2 %, estancias 1,5 %, dormitorios 1 % (baños, pasillos,
-  trasteros: ninguno; el tipo sale del nombre de la habitación). UNE-EN 17037 (que sustituyó a
+  trasteros, garajes y porches: ninguno). El uso viene de `room.kind`, con el nombre como
+  respaldo solo si falta; se conserva el mínimo de estancia para `dining`, `office` y el
+  uso genérico `other` (no tener muebles automáticos no exime de estos estudios).
+  UNE-EN 17037 (que sustituyó a
   BS 8206-2) pide una iluminancia en una parte de la habitación y de las horas de luz que
   depende del clima del lugar; el factor medio es su primera aproximación habitual. La
   iluminancia media con 10 000 lx fuera se da como orientación.

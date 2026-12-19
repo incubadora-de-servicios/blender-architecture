@@ -25,6 +25,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from blender.interior import catalogue as furniture_catalogue
+from blender.interior import layout as interior_layout
 from blender.model import construction, edits
 from blender.physics import climate, materials
 
@@ -121,6 +123,25 @@ FACINGS = {"norte": "north", "sur": "south", "este": "east", "oeste": "west", "n
            "noroeste": "northwest", "sureste": "southeast", "suroeste": "southwest"}
 FACINGS.update((v, v) for v in list(FACINGS.values()))
 IT = r"(?:ponle|anadele|agregale|dale|le|les|it|to it|in it|give it)"
+#: The interior (blender/interior/): furnish, empty, the kind of a room, one piece.
+FURNISH = re.compile(r"\b(amuebla\w*|furnish\w*|(?:pon|ponle|anade|mete)\s+(?:los\s+)?muebles|"
+                     r"add (?:the )?furniture|put (?:the )?furniture|decora\w*)\b")
+CLEAR_FURNITURE = re.compile(r"\b(vacia\w*|desamuebla\w*|sin muebles|no furniture|empty|"
+                             r"(?:quita\w*|saca\w*|elimina\w*|borra\w*)\s+(?:todos\s+)?(?:los\s+)?muebles|"
+                             r"(?:remove|clear|take out)\s+(?:all\s+)?(?:the\s+)?furniture|clear)\b")
+KIND_IS = re.compile(r"\b(?:es|sera|is|will be|en|into|como|as)\s+(?:un|una|a|an|el|la|the|mi|my)?\s*(%s)\b"
+                     % "|".join("(?P<k_%s>%s)" % (k, w) for k, w in furniture_catalogue.KIND_WORDS.items()))
+PIECES = [(t, re.compile(r"\b(?:%s)\b" % spec.words)) for t, spec in furniture_catalogue.TYPES.items()]
+STAIR = re.compile(r"\b(escaleras?|stairs?|staircases?|stairways?|stair case)\b")
+#: The types of stair by their words (in a stair clause), the most specific first.
+STAIR_TYPES = [("spiral", r"\b(?:de caracol|caracol|helicoidal|spiral|circular|winding)\b"),
+               ("U", r"\b(?:en u|u-shaped|u shaped|de ida y vuelta|forma de u|una u|a u)\b"),
+               ("L", r"\b(?:en l|en ele|l-shaped|l shaped|forma de l|una l|an l)\b"),
+               ("straight", r"\b(?:rect[ao]s?|straight|de un tramo|de un solo tramo)\b")]
+STAIR_CHANGE = re.compile(r"\b(cambia\w*|change|convierte|convert|haz|hazla|make|que sea|sea|ahora|now|"
+                          r"turn it into|into|tipo|type)\b")
+MOVE_PIECE = re.compile(r"\b(mueve\w*|move|desplaza\w*|shift|lleva\w*|gira\w*|rota\w*|turn|rotate|"
+                        r"da(?:le)? la vuelta)\b")
 
 
 #: Words that tell the language of a sentence (folded: no accents, lower case).
@@ -198,6 +219,8 @@ class Understanding:
     commands: List[Dict] = field(default_factory=list)
     question: Optional[Question] = None
     render: Optional[str] = None
+    #: the render is a cutaway (no roof, no upper floors): the furniture is seen from above
+    interior: bool = False
     animate: Optional[str] = None
     json: bool = False
     help: bool = False
@@ -212,7 +235,8 @@ class Understanding:
     raw: str = ""  # the text, for the sentences of a question
 
     def to_dict(self):
-        other = {k: v for k, v in (("render", self.render), ("animate", self.animate),
+        other = {k: v for k, v in (("render", self.render), ("interior", self.interior),
+                                   ("animate", self.animate),
                                    ("json", self.json), ("help", self.help), ("undo", self.undo),
                                    ("study", self.study), ("export", self.export),
                                    ("redo", self.redo)) if v}
@@ -347,6 +371,9 @@ class RuleParser(Parser):
                 u.render = "draft"
             elif re.search(r"\b(high|alta|hd|detail\w*|detalle)\b", low):
                 u.render = "high"
+            if re.search(r"\b(interior|interiores|por dentro|dentro|inside|indoors|cutaway|corte|seccion|"
+                         r"section|sin tejado|without (?:the )?roof|muebles|furniture)\b", low):
+                u.interior = True
         if re.search(r"\b(anima\w*|video|videos|time[ -]?lapse|construccion|construction|build it|"
                      r"construyela|watch it (?:being )?built)\b", low):
             u.render = None
@@ -436,6 +463,8 @@ class RuleParser(Parser):
                 out[-1].slots["style"] = "cottage"
 
         self.construction(c, verb, h, add)
+        self.stairs(c, verb, h, u, add)
+        self.interior(c, verb, h, u, add)
         self.walls(c, verb, h, add)
         self.rooms(c, verb, h, u, add)
         self.openings(c, verb, h, u, add)
@@ -604,6 +633,140 @@ class RuleParser(Parser):
                                    r"(?:paredes|pared|muros|muro)|espesor de (?:las |los )?(?:paredes|pared|muros|muro)")
         if thickness:
             add("wall_thickness", thickness=thickness / 100.0 if thickness > 1 else thickness)
+
+    # stairs (blender/model/stairs.py): add one (its type, its room), change its type, move,
+    # turn or remove it ------------------------------------------------------------------------
+
+    def stairs(self, c, verb, h, u, add):
+        m = c.find(STAIR.pattern)
+        if not m:
+            return
+        kind = None
+        for t, words in STAIR_TYPES:
+            found = c.find(words)
+            if found:
+                kind = t
+                c.cut(found)
+                break
+        c.cut(m)
+        move = MOVE_PIECE.search(c.low)
+        own = ADD.search(c.low) or REMOVE.search(c.low)
+        if REMOVE.search(c.low) or (verb == "remove" and not own):
+            c.take(REMOVE.pattern)
+            add("remove_stair")
+            return
+        if move and not ADD.search(c.low):
+            c.cut(move)
+            slots = {}
+            where = (r"\s+(?:hacia el |hacia |al |a la |to the |)\s*(norte|sur|este|oeste|north|south|"
+                     r"east|west|izquierda|derecha|left|right)\b")
+            cm = c.take(r"\b(\d+(?:[.,]\d+)?)\s*(?:cm|centimetros?|centimetres?|centimeters?)" + where)
+            step = cm or c.take(AMOUNT + where)
+            if step:
+                d = num(step.group(1)) / 100.0 if cm else amount(step.group(1))
+                side = {"izquierda": "west", "left": "west", "derecha": "east", "right": "east"}.get(
+                    step.group(2), SIDES.get(step.group(2)))
+                slots["dx"], slots["dy"] = {"east": (d, 0), "west": (-d, 0), "north": (0, d),
+                                            "south": (0, -d)}[side]
+            if re.search(r"gira|rota|turn|rotate|vuelta", move.group(0)):
+                deg = c.take(r"\b(\d+)\s*(?:grados|degrees|deg)\b")
+                slots["turn"] = int(deg.group(1)) if deg else (
+                    180 if c.take(r"\b(media vuelta|half|da la vuelta|dale la vuelta)\b") or "vuelta" in move.group(0)
+                    else 90)
+            ref = self.find_ref(c, h, u)
+            if ref:
+                slots["room"] = ref
+            add("move_stair", **slots)
+            return
+        if (verb == "add" or ADD.search(c.low)) and not (STAIR_CHANGE.search(c.low) and h.stairs and not ADD.search(c.low)):
+            c.take(ADD.pattern)
+            ref = self.find_ref(c, h, u, pronoun=True)
+            slots = {"type": kind or "straight"}
+            if ref:
+                slots["room"] = ref
+            add("add_stair", **slots)
+            return
+        if kind:
+            c.take(STAIR_CHANGE.pattern)
+            add("set_stair_type", type=kind)
+
+
+    def interior(self, c, verb, h, u, add):
+        whole = r"\b(?:toda la casa|la casa entera|la casa|todo|everything|the whole house|the house|whole house)\b"
+        m = c.find(FURNISH.pattern)
+        if m:
+            c.cut(m)
+            everything = c.take(whole)
+            ref = None if everything else self.find_ref(c, h, u)
+            add("auto_furnish", **({"room": ref} if ref else {}))
+            return
+        m = c.find(CLEAR_FURNITURE.pattern)
+        if m and (re.search(r"muebles|furniture|vacia|empty|desamuebla", m.group(0))):
+            c.cut(m)
+            everything = c.take(whole)
+            ref = None if everything else self.find_ref(c, h, u)
+            add("clear_furniture", **({"room": ref} if ref else {}))
+            return
+        m = KIND_IS.search(c.low)
+        if m and not ADD.search(c.low) and not REMOVE.search(c.low):
+            kind = next(k[2:] for k, v in m.groupdict().items() if v)
+            head = Clause(c.text, c.low[:m.start()], c.start)
+            ref = self.find_ref(head, h, u)
+            if ref is not None:
+                c.cut(m)
+                c.low = head.low + c.low[m.start():]
+                add("set_room_kind", room=ref, kind=kind)
+                return
+        best = None
+        for t, pattern in PIECES:
+            for found in pattern.finditer(c.low):
+                key = (found.start(), -(found.end() - found.start()))
+                if best is None or key < best[0]:
+                    best = (key, t, found)
+        if best is None:
+            return
+        _, t, m = best
+        move = MOVE_PIECE.search(c.low)
+        if verb not in ("add", "remove") and not move:
+            return
+        before = re.search(COUNT + r"\s+(?:(?:mas|more|otr[oa]s?)\s+)?$", c.low[:m.start()])
+        n = count(before.group(1)) if before else 1
+        if before:
+            c.cut(before, 1)
+        c.cut(m)
+        if move:
+            c.cut(move)
+            ref = self.find_ref(c, h, u)
+            slots = {"item": t}
+            if ref:
+                slots["room"] = ref
+            where = (r"\s+(?:hacia el |hacia |al |a la |to the |)\s*(norte|sur|este|oeste|north|south|"
+                     r"east|west|izquierda|derecha|left|right)\b")
+            cm = c.take(r"\b(\d+(?:[.,]\d+)?)\s*(?:cm|centimetros?|centimetres?|centimeters?)" + where)
+            step = cm or c.take(AMOUNT + where)
+            if step:
+                d = num(step.group(1)) / 100.0 if cm else amount(step.group(1))
+                side = {"izquierda": "west", "left": "west", "derecha": "east", "right": "east"}.get(
+                    step.group(2), SIDES.get(step.group(2)))
+                slots["dx"], slots["dy"] = {"east": (d, 0), "west": (-d, 0), "north": (0, d),
+                                            "south": (0, -d)}[side]
+            if re.search(r"gira|rota|turn|rotate|vuelta", move.group(0)) or c.find(r"\b(?:\d+\s*(?:grados|degrees)|media vuelta|half)\b"):
+                deg = c.take(r"\b(\d+)\s*(?:grados|degrees|deg)\b")
+                slots["turn"] = int(deg.group(1)) if deg else (180 if c.take(r"\b(media vuelta|half|da la vuelta|dale la vuelta)\b")
+                                                              or "vuelta" in move.group(0) else 90)
+            add("move_furniture", **slots)
+            return
+        ref = self.find_ref(c, h, u, pronoun=True)
+        slots = {"type": t}
+        if ref:
+            slots["room"] = ref
+        if verb == "remove":
+            slots = {"item": t, **({"room": ref} if ref else {})}
+            for _ in range(min(n, 6)):
+                add("remove_furniture", **slots)
+            return
+        for _ in range(min(n, 6)):
+            add("add_furniture", **slots)
 
     # rooms ---------------------------------------------------------------------------------
 
@@ -902,6 +1065,37 @@ class RuleParser(Parser):
         n = intent.name
         if n == "add_room":
             return self.add_rooms(s, h, u)
+        if n in ("add_stair", "move_stair", "remove_stair", "set_stair_type"):
+            command = {"action": n}
+            if "room" in s:
+                name, level = self.pick(s.pop("room"), h, u, c)
+                command["room"] = name
+                if level is not None and n == "add_stair":
+                    command["level"] = level
+            turn = s.pop("turn", None)
+            command.update(s)
+            if turn is not None and h.stairs:
+                stair = h.stairs[-1] if len(h.stairs) == 1 else None
+                if stair is not None:
+                    command["rotation"] = furniture_catalogue.rotation(stair.rotation + int(turn))
+            return [command]
+        if n in ("auto_furnish", "clear_furniture", "set_room_kind", "add_furniture",
+                 "remove_furniture", "move_furniture"):
+            command = {"action": n}
+            if "room" in s:
+                name, level = self.pick(s.pop("room"), h, u, c)
+                command["room"] = name
+                if level is not None:
+                    command["level"] = level
+            turn = s.pop("turn", None)
+            command.update(s)
+            if turn is not None:
+                found = [p for p in interior_layout.furnish(h).pieces()
+                         if (p.id == s["item"] or p.type == s["item"])
+                         and ("room" not in command or p.room == command["room"])]
+                if found:
+                    command["rotation"] = furniture_catalogue.rotation(found[-1].rotation + int(turn))
+            return [command]
         if n == "delete_room":
             name, level = self.pick(s["room"], h, u, c)
             u.focus = None
@@ -1108,7 +1302,9 @@ class RuleParser(Parser):
         kind = ref.get("kind")
         if kind:
             stems = ROOM_TYPES[kind][3]
-            found = [(n, lv) for n, lv in rooms if fold(n).startswith(stems)]
+            kinds = {(r.name, f.level): r.kind for f in h.floors for r in f.rooms}
+            found = [(n, lv) for n, lv in rooms if (fold(n).startswith(stems) and kinds.get((n, lv)) in (None, kind))
+                     or kinds.get((n, lv)) == kind]
         else:
             found = rooms
         number = ref.get("number")

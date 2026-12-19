@@ -24,6 +24,8 @@ chosen by us for a first estimate, not the result of a 2D calculation.
 
 from __future__ import annotations
 
+from ..model import stairs
+
 import math
 import re
 from dataclasses import dataclass, field
@@ -186,7 +188,9 @@ def envelope(h) -> Envelope:
         psi["floor_slab"] = PSI_TIMBER_FLOOR
 
     for f in floors:
-        env.floor_area += f.area
+        # useful floor: not the openings of the stairs (the volume keeps them: the air of a
+        # stairwell is inside the envelope, the slab it lacks is a few centimetres)
+        env.floor_area += f.area - stairs.opening_area(h, f.level)
         env.volume += f.area * float(f.height)
         walls = f.walls(base_z=h.base_z(f.level))
         exterior = [w for w in walls if w.exterior]

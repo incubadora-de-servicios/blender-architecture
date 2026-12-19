@@ -9,9 +9,14 @@
 // (X = x east, Y = z up, Z = -y south), positions / normals / uvs (uvs in metres).
 
 import { allWalls, bounds, baseZ, floors, openings, outward, roof, span, totalHeight } from "./model.js";
+import { MATERIALS as FURNITURE, worldBoxes } from "./furniture.js";
+import * as S from "./stairs.js";
 
 export const MATERIALS = ["plaster", "stone", "trim", "timber", "floor", "roof", "ridge", "glass", "frame", "door",
-                          "plinth", "ground", "pad", "path", "pathstone", "ghost"];
+                          "plinth", "ground", "pad", "path", "pathstone", "ghost",
+                          ...Object.keys(FURNITURE).map((k) => "f_" + k)];
+//: The cutaway of the interior view: the walls end this high above their floor.
+export const CUT = 1.15;
 
 class Parts {
   constructor() {
@@ -83,6 +88,22 @@ class Parts {
       this.poly(mat, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]]);
     }
   }
+  // A slab over a polygon with holes (the openings of the stairs, stairs.js triangulate, the same
+  // as Blender): its caps and a side face along the outline and around each hole.
+  holedSlab(mat, outer, holes, z0, z1) {
+    for (const [a, b, c] of S.triangulate(outer, holes)) {
+      this.poly(mat, [[...a, z1], [...b, z1], [...c, z1]]);
+      this.poly(mat, [[...c, z0], [...b, z0], [...a, z0]]);
+    }
+    for (const loop of [outer, ...holes]) {
+      const ccw = S.area(loop) > 0, inner = loop !== outer;
+      for (let i = 0; i < loop.length; i++) {
+        let a = loop[i], b = loop[(i + 1) % loop.length];
+        if (ccw === inner) [a, b] = [b, a];  // outline: outwards; a hole: into the hole
+        this.poly(mat, [[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]]);
+      }
+    }
+  }
   // A planar polygon of any shape (model coordinates): ear-clipped, facing where its winding says.
   face(mat, pts3, uvf = null) {
     const n = newell(pts3);
@@ -100,8 +121,10 @@ class Parts {
     this.solid(mat, [bottom, top, ...bottom.map((_, i) => [bottom[i], bottom[(i + 1) % 4], top[(i + 1) % 4], top[i]])], uvf);
   }
   // A box in the frame of a wall: u along the wall, v across it (outward +), z up.
-  // Any angle (polygon rooms): u from the wall's start along it, v along w.nrm.
+  // Any angle (polygon rooms): u from the wall's start along it, v along w.nrm. With ``cut``
+  // (the cutaway) nothing of a wall is higher than its floor + cut.
   wallBox(mat, w, u0, u1, v0, v1, z0, z1) {
+    if (this.cut != null) z1 = Math.min(z1, w.base + this.cut);
     if (u1 - u0 < 1e-6 || Math.abs(v1 - v0) < 1e-6 || z1 - z0 < 1e-6) return;
     const [ux, uy] = w.u, [nx, ny] = w.nrm;
     if ((ux === 0 || uy === 0) && (nx === 0 || ny === 0)) {  // axis-aligned: a plain box
@@ -186,13 +209,18 @@ export function look(house) {
 // ``env`` is the "environment" of the server (path, trees, pad); ``options.ground`` false = no
 // ground, ``options.roof`` false = no roof (the rooms seen from above). ``options.level``: one
 // floor (the floor selector of the view): the floors above it are not built, the ones below are
-// "ghost" (one see-through material, no details), and there is no roof.
+// "ghost" (one see-through material, no details), and there is no roof. ``options.pieces``: the
+// furniture (the "interior" pieces of the server, furniture.js), drawn on the floors that are
+// neither above nor ghost; ``options.cut``: the cutaway, the walls cut at that height over their
+// floor and nothing above ``options.top`` (a level).
 export function buildHouse(house, env = null, options = {}) {
   const P = new Parts();
   const L = look(house);
   const only = options.level ?? null;
-  const above = (level) => only !== null && level > only;
+  const shownTop = options.top ?? Infinity;
+  const above = (level) => (only !== null && level > only) || level > shownTop;
   const ghost = (level) => only !== null && level < only;
+  P.cut = options.cut ?? null;
   const walls = allWalls(house).filter((w) => !above(w.level));
   for (const w of walls) {
     const f = house.floors.find((fl) => fl.level === w.level);
@@ -204,8 +232,14 @@ export function buildHouse(house, env = null, options = {}) {
   for (const f of floors(house)) {
     if (above(f.level)) continue;
     const z = baseZ(house, f.level);
+    const holes = S.holes(house, f.level);  // the openings of the stairs coming up
     for (const r of f.rooms) {
       const mat = ghost(f.level) ? "ghost" : "floor";
+      if (holes[r.name]) {
+        const corners = r.points || [[r.x, r.y], [r.x + r.width, r.y], [r.x + r.width, r.y + r.depth], [r.x, r.y + r.depth]];
+        P.holedSlab(mat, corners, holes[r.name], z - (f.level ? 0.2 : 0.25), z + 0.02);
+        continue;
+      }
       if (r.points) { P.prism(mat, r.points, z - (f.level ? 0.2 : 0.25), z + 0.02); continue; }  // a polygon room
       const [x0, y0, x1, y1] = bounds(r);
       P.box(mat, [x0, y0, z - (f.level ? 0.2 : 0.25)], [x1, y1, z + 0.02]);
@@ -235,11 +269,29 @@ export function buildHouse(house, env = null, options = {}) {
     P.wallBox(mat, w, u, w.length + h, -h, h, z0, z1);
     plinth(u === -h ? -h - 0.03 : u, w.length + h + 0.03);
   }
+  P.cut = null;
+  for (const p of options.pieces || []) {
+    if (above(p.level) || ghost(p.level)) continue;
+    for (const [m, a, b, plan] of worldBoxes(p, L.style)) {  // in the style of the house
+      if (plan) P.slab("f_" + m, plan.map(([x, y]) => [x, y, a[2]]), plan.map(([x, y]) => [x, y, b[2]]));  // turned (an angled wall)
+      else P.box("f_" + m, a, b);
+    }
+  }
+  // the stairs (stairs.js, in the style of the house): the ones of a floor below the one shown are
+  // ghost (seen through the opening)
+  for (const pl of S.placed(house)) {
+    const lv = pl.stair.from_level;
+    if (above(lv)) continue;
+    for (const [m, bottom, topP] of S.worldPieces(pl, L.style)) {
+      const n = bottom.length;
+      P.solid(ghost(lv) ? "ghost" : "f_" + m, [bottom, topP, ...bottom.map((_, i) => [bottom[i], bottom[(i + 1) % n], topP[(i + 1) % n], topP[i]])]);
+    }
+  }
   // the roof: the faces the server sends (blender/model/roofs.py: any plan, gable / hip / flat),
   // or the gable roof of always over a rectangle
   const faces = env && env.roof && !env.roof.legacy ? scaledRoof(env.roof, house, options.pitch) : null;
-  if (house.floors.length && options.roof !== false && only === null) {  // off: see inside
-    if (faces) roofFaces(P, L, house, faces); else roofOf(P, L, house);
+  if (house.floors.length && options.roof !== false && only === null && options.cut == null && shownTop === Infinity) {
+    if (faces) roofFaces(P, L, house, faces); else roofOf(P, L, house);  // off: see inside
   }
   if (options.ground !== false) ground(P, house, env);
   const rf = house.floors.length ? roof(house) : null;

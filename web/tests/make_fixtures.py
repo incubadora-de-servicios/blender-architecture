@@ -1,12 +1,13 @@
 """The houses of the JavaScript tests (web/tests/builder.test.mjs), made by the Python model.
 
-    python3 web/tests/make_fixtures.py     # writes web/tests/fixtures/houses.json
+    python3 web/tests/make_fixtures.py     # writes web/tests/fixtures/houses.json and furniture.json
 
 For each house: its JSON (House.to_dict), its walls (House.all_walls) (the JavaScript
 derives them again and must find the same ids, ends, owners and thickness) and its roof height
 (House.roof_height). test_web.py checks that the file is up to date.
 """
 
+import copy
 import json
 import os
 import sys
@@ -15,9 +16,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, REPO)
 
+from blender.interior import catalogue, layout, shapes  # noqa: E402
+from blender.interior import edits as interior_edits  # noqa: E402
 from blender.model import House, edits, roofs  # noqa: E402
+from blender.model import stairs  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "houses.json")
+#: The furniture of web/tests/furniture.test.mjs: the catalogue, the boxes of every piece, the
+#: plans of furnished rooms and whether a moved piece fits (layout.RoomPlan.problem).
+FURNITURE = os.path.join(HERE, "fixtures", "furniture.json")
+#: The stairs of web/tests/stairs.test.mjs: the rules and the plan of every type, a digest of its
+#: solids in every style, stairs in houses (where they stand, their openings, the zones the
+#: furniture keeps clear of, the triangulated floors, why a moved stair does not fit).
+STAIRS = os.path.join(HERE, "fixtures", "stairs.json")
 
 
 def houses():
@@ -65,9 +76,193 @@ def build():
     return data
 
 
+def furnished():
+    out = {}
+    for name in ("cottage", "medieval_house"):
+        h = House.load(os.path.join(REPO, "examples", name + ".json"))
+        interior_edits.auto_furnish(h)
+        edits.snap(h)
+        out[name] = h
+    h = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    interior_edits.auto_furnish(h)
+    interior_edits.move_furniture(h, "coffee_table", room="salon", dx=0.2)  # salon: its own list
+    interior_edits.set_room_kind(h, "cocina", "bathroom")
+    edits.snap(h)
+    out["cottage_edited"] = h
+    out["polygon_rooms"] = polygon_rooms()
+    return out
+
+
+def polygon_rooms():
+    """Furniture in polygon rooms (docs/INTERIORS.md): an L bedroom, a kitchen with a cut corner,
+    an office whose longest wall is angled, an interior door on an angled shared wall."""
+    h = House.simple(width=10, depth=8)
+    edits.create_room(h, name="dormitorio", points=[[10, 0], [16, 0], [16, 3], [13, 3], [13, 7], [10, 7]])
+    edits.create_room(h, name="cocina", points=[[0, 8], [6, 8], [6, 12], [2, 12], [0, 10]])
+    edits.create_room(h, name="despacho", points=[[6, 8], [11, 8], [11, 9], [6, 13]])
+    edits.add_window(h, wall="L0_cocina:e3", position=0.5, size="small")
+    edits.snap(h)
+    interior_edits.auto_furnish(h)
+    edits.snap(h)
+    return h
+
+
+def rect(r):
+    """A zone: a rect, or the corners of a polygon."""
+    if layout.is_rect(r):
+        return [round(v, 5) for v in r]
+    return [[round(x, 5), round(y, 5)] for x, y in r]
+
+
+def build_furniture():
+    data = {"types": {t: [s.width, s.depth, s.height, s.front, s.around, s.wall]
+                      for t, s in catalogue.TYPES.items()},
+            "kind_types": {k: list(v) for k, v in catalogue.KIND_TYPES.items()},
+            "materials": {k: v[1] for k, v in shapes.MATERIALS.items()},
+            "styles": list(shapes.STYLES), "finish": {k: list(v) for k, v in shapes.FINISH.items()},
+            "boxes": {}, "houses": {}}
+    for t, s in catalogue.TYPES.items():
+        for label, size in (("", (s.width, s.depth, s.height)),
+                            ("@big", (round(s.width * 1.3, 3), round(s.depth * 0.9, 3), round(s.height * 1.1, 3)))):
+            for style in shapes.STYLES:  # "bed@big" = cottage, "bed@big#medieval"...
+                key = t + label + ("" if style == "cottage" else "#" + style)
+                data["boxes"][key] = {"size": list(size), "boxes": [[m, list(a), list(b)] for m, a, b
+                                                                    in shapes.boxes(t, *size, style)]}
+    for name, h in furnished().items():
+        interior = layout.furnish(h)
+        plans, probes = [], []
+        for plan in interior.plans:
+            plans.append({"room": plan.name, "level": plan.level, "interior": rect(plan.interior),
+                          "doors": [rect(r) for r, _, _ in plan.doors],
+                          "windows": [[rect(r), sill] for r, sill, _, _ in plan.windows]})
+            for p in plan.pieces:
+                for dx, dy, turn in ((0.5, 0, 0), (-1.5, 0, 0), (0, 0.7, 0), (0, -2.0, 0), (0, 0, 90), (0.3, -0.3, 180)):
+                    moved = layout.Piece(p.room, p.level, p.id, p.type, round(p.x + dx, 4), round(p.y + dy, 4),
+                                         catalogue.rotation(p.rotation + turn), p.width, p.depth, p.height, p.z,
+                                         p.auto, p.parent)
+                    probes.append({"piece": moved.to_dict(), "problem": plan.problem(moved)})
+        data["houses"][name] = {"house": h.to_dict(), "interior": interior.to_dict(), "plans": plans,
+                                "probes": probes, "groups": group_probes(interior)}
+    return data
+
+
+def group_probes(interior):
+    """Groups (layout.group / moved_group / group_problem / stays_with): every piece of a group
+    (a parent: moved with its group; a child: on its own, staying in the group or not) moved and
+    turned; web/tests/furniture.test.mjs checks furniture.js moveInRoom gives the same."""
+    out = []
+    for plan in interior.plans:
+        by = {p.id: p for p in plan.pieces}
+        for p in plan.pieces:
+            if len(layout.group(plan.pieces, p.id)) < 2 and p.parent not in by:
+                continue
+            for dx, dy, turn in ((0.3, 0, 0), (-1.2, 0.4, 0), (0, 0, 90), (0.2, -0.1, 180), (0, 0, 30),
+                                 (0, 1.5, 0)):
+                x, y = round(p.x + dx, 4), round(p.y + dy, 4)
+                rot = catalogue.rotation(p.rotation + turn)
+                moved = layout.moved_group(plan.pieces, p, x, y, rot)
+                parent = by.get(p.parent)
+                out.append({"room": plan.name, "level": plan.level, "id": p.id, "x": x, "y": y, "rotation": rot,
+                            "moved": [m.to_dict() for m in moved],
+                            "problem": layout.group_problem(plan, moved),
+                            "leaves": parent.id if parent and not layout.stays_with(parent, moved[0]) else None})
+    return out
+
+
+def _pts(pts):
+    return [[round(float(v), 4) for v in p] for p in pts]
+
+
+def digest(pieces):
+    """A digest of a list of solids: how many, per material, the sum of every coordinate, the
+    first and the last one."""
+    by = {}
+    total = 0.0
+    for mat, bottom, top in pieces:
+        by[mat] = by.get(mat, 0) + 1
+        total += sum(v for p in bottom + top for v in p)
+    one = lambda p: [p[0], _pts(p[1]), _pts(p[2])]  # noqa: E731
+    return {"count": len(pieces), "materials": by, "sum": round(total, 3), "first": one(pieces[0]),
+            "last": one(pieces[-1])}
+
+
+def stair_houses():
+    """Houses with stairs: every type, turned 0 / 90 / an odd angle, in a polygon room."""
+    out = {}
+    base = House.simple(width=10, depth=8, floors=2)
+    for t, rot in (("straight", 0), ("L", 90), ("U", 180), ("spiral", 0), ("straight", 30)):
+        h = House.from_dict(base.to_dict())
+        if rot == 30:
+            h.stairs.append(stairs.Stair(type=t, room="main", x=5.0, y=4.0, rotation=30, id="stair"))
+        else:
+            edits.add_stair(h, type=t, rotation=rot)
+        h.validate()
+        out["%s_%d" % (t, rot)] = h
+    two = House.from_dict(base.to_dict())
+    edits.add_stair(two, type="straight")
+    edits.add_stair(two, type="spiral", width=1.0)
+    edits.set_floors(two, 3)
+    edits.add_stair(two, type="U", level=1)
+    two.validate()
+    out["three_floors"] = two
+    poly = House.simple(width=10, depth=8, floors=2)
+    poly.floors[0].rooms[0].set_polygon([(0, 0), (10, 0), (10, 5), (6, 8), (0, 8)])
+    edits.add_stair(poly, type="L")
+    poly.validate()
+    out["polygon"] = poly
+    return out
+
+
+def build_stairs():
+    data = {"rules": [], "plans": {}, "pieces": {}, "houses": {}}
+    for t in stairs.TYPES:
+        for rise in (2.4, 2.8, 3.2):
+            for w in (stairs.WIDTH[t], 1.0):
+                data["rules"].append({"type": t, "rise": rise, "width": w, "rules": stairs.rules(t, rise, w).to_dict()})
+        data["plans"][t] = stairs.plan(t, 2.8, stairs.WIDTH[t]).to_dict()
+        for style in shapes.STYLES:
+            data["pieces"]["%s_%s" % (t, style)] = digest(stairs.pieces(stairs.plan(t, 2.8, stairs.WIDTH[t]), style))
+    for name, h in stair_houses().items():
+        entry = {"house": h.to_dict(), "placed": [], "zones": {}, "holes": {}, "slabs": {}, "problems": []}
+        for p in stairs.placed(h):
+            d = p.to_dict()
+            d["pieces"] = digest(p.pieces(h.style))
+            entry["placed"].append(d)
+        for f in h.floors:
+            for r in f.rooms:
+                z = stairs.zones(h, f.level, r.name)
+                if z:
+                    entry["zones"]["%d:%s" % (f.level, r.name)] = [
+                        [list(layout.bbox(shape)) if layout.is_rect(shape) else _pts(shape), sid] for shape, sid in z]
+            holes = stairs.holes(h, f.level)
+            if holes:
+                entry["holes"][str(f.level)] = {k: [_pts(x) for x in v] for k, v in holes.items()}
+                for r in f.rooms:
+                    if r.name in holes:
+                        tris = stairs.triangulate(r.points, holes[r.name])
+                        entry["slabs"]["%d:%s" % (f.level, r.name)] = {
+                            "triangles": len(tris), "area": round(sum(abs(stairs._cross(*t)) / 2 for t in tris), 6)}
+        # moved stairs: where they fit or why not (stairs.problem without the furniture)
+        for s in h.stairs:
+            for dx, dy, rot in ((0.5, 0, 0), (-3.0, 0, 0), (0, -2.5, 0), (4.0, 1.0, 0), (0, 0, 90), (0, 0, 45), (20, 0, 0)):
+                m = copy.copy(s)
+                m.x, m.y = round(s.x + dx, 3), round(s.y + dy, 3)
+                if rot:
+                    m.rotation = stairs._catalogue.rotation(s.rotation + rot)
+                entry["problems"].append({"stair": m.to_dict(), "problem": stairs.problem(h, m)})
+        data["houses"][name] = entry
+    return data
+
+
 def main():
     with open(FIXTURE, "w", encoding="utf-8") as handle:
         json.dump(build(), handle, indent=1, sort_keys=True)
+        handle.write("\n")
+    with open(FURNITURE, "w", encoding="utf-8") as handle:
+        json.dump(build_furniture(), handle, indent=None, sort_keys=True, separators=(",", ":"))
+        handle.write("\n")
+    with open(STAIRS, "w", encoding="utf-8") as handle:
+        json.dump(build_stairs(), handle, indent=None, sort_keys=True, separators=(",", ":"))
         handle.write("\n")
 
 

@@ -108,10 +108,11 @@ class Renderer:
         tail = [l for l in log if not l.startswith("[build_house]   ")][-6:]
         return RenderError("Blender ended with code %s. %s" % (code, " | ".join(tail)[-700:]))
 
-    def render(self, house_json, quality="normal", progress=None, cancelled=None):
+    def render(self, house_json, quality="normal", progress=None, cancelled=None, interior=False):
         """Write the model, run Blender, return dict(png, blend, json, glb, seconds, log).
 
         `glb` (the scene as binary glTF) is None when the export failed: it is an extra.
+        `interior`: a cutaway (no roof, no upper floors) from higher up, to see the furniture.
 
         `progress(fraction, text)` gets the samples; `cancelled()` True kills Blender."""
         width, height, samples = QUALITY.get(quality, QUALITY["normal"])
@@ -119,6 +120,8 @@ class Renderer:
         command += ["--out", paths["blend"], "--gltf", paths["glb"], "--render", paths["png"],
                     "--engine", self.engine, "--samples", str(samples),
                     "--width", str(width), "--height", str(height)]
+        if interior:
+            command.append("--interior")
         last = [-1.0]
 
         def read(line):

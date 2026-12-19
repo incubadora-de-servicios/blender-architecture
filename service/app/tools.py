@@ -6,7 +6,9 @@ a command is ``{"action": <tool name>, <tool arguments>...}``, and its JSON Sche
 input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 """
 
-from blender.model import construction, edits
+from blender.interior import catalogue
+from blender.interior import edits as interior_edits
+from blender.model import construction, edits, stairs
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -29,7 +31,9 @@ CHANGES = {
     "style": {"type": "string", "enum": ["cottage", "medieval", "modern", "fantasy"],
               "description": "cottage / medieval: stone; modern: plaster, plain windows; fantasy: "
                              "pastel render, blue tiles, red door, teal frames, a steep roof "
-                             "(at least 50 degrees)."},
+                             "(at least 50 degrees). The furniture follows the style (medieval: "
+                             "dark oak, benches at the table; modern: white lacquer, slim metal legs; "
+                             "fantasy: its palette); same sizes, same layout, one undo step."},
     "stone_walls": {"type": "boolean"},
     "trees": {"type": "integer", "description": "Trees around the house (0 to 60)."},
     "seed": {"type": "integer", "description": "Seed of the environment (another layout)."},
@@ -50,6 +54,16 @@ HOUSE_OUT = {"type": "object", "properties": {
     "walls": {"type": "array", "items": {"type": "object"},
               "description": "The walls (derived from the rooms): id, level, exterior, rooms, "
                              "length, start, end and how many windows and doors they have."},
+    "interior": {"type": "object", "description": "The furniture where it stands (blender/"
+                                                  "interior/layout.py): per room its kind, auto "
+                                                  "(the automatic layout) or its own list, the "
+                                                  "pieces (id, type, centre x / y in the house, "
+                                                  "rotation, size) and what did not fit."},
+    "stairs": {"type": "array", "items": {"type": "object"},
+               "description": "The stairs where they stand (blender/model/stairs.py): id, type, "
+                              "room, levels, the room of the floor above their opening is in, "
+                              "their rules (risers, riser, going, 2R+T...), footprint, free "
+                              "space and opening (world x, y) and its area."},
     "render": {"type": "object", "description": "With render: quality, seconds and files."}},
     "required": ["summary", "house", "walls"]}
 FILES_OUT = {"type": "object", "properties": {
@@ -181,7 +195,11 @@ TOOLS = [
                     "and the PNG.",
      "inputSchema": {"type": "object", "properties": {
          "quality": {"type": "string", "enum": list(QUALITY), "default": "draft"},
-         "include_image": {"type": "boolean", "default": True}}, "additionalProperties": False},
+         "include_image": {"type": "boolean", "default": True},
+         "interior": {"type": "boolean", "default": False,
+                      "description": "A cutaway to see inside: no roof and no upper floors "
+                                     "(the ground floor and its furniture), the camera higher."}},
+         "additionalProperties": False},
      "outputSchema": FILES_OUT},
     {"name": "animate_house", "title": "Animate the construction",
      "description": "Render the construction of the house (README section 16) as an MP4 video: "
@@ -232,6 +250,12 @@ POSITION = dict(NUMBER, minimum=0, maximum=1,
                             "of its largest free part).")
 RENDER = {"type": "string", "enum": list(QUALITY),
           "description": "Render the house after the change (as render_house) and return the PNG."}
+ROTATION = {"type": "number",
+            "description": "Degrees counter-clockwise: 0 its front faces north (+y), 90 west, "
+                           "180 south, 270 east; any angle (a piece against an angled wall of a "
+                           "polygon room takes the angle of that wall: see interior)."}
+ITEM = {"type": "string", "description": "A piece: its id (bed, counter_2: see interior) or "
+                                         "its type (sofa)."}
 
 
 def _tool(name, title, description, properties, required=()):
@@ -440,6 +464,91 @@ MODEL_TOOLS = [
                                           "default 60)."),
            "obstruction": dict(NUMBER, description="Angle of the obstructions in front of the "
                                                    "windows, degrees above the horizon (default 0).")}),
+    # the interior (blender/interior/): room kinds and furniture. A furnished house has the
+    # automatic furniture of each room's kind unless the room has its own list (the pieces
+    # added, moved or removed by hand); house.floors[].rooms[].furniture is that list, and the
+    # interior of the outputs is every piece where it stands.
+    _tool("set_room_kind", "Set the kind of a room",
+          "What a room is for; its automatic furniture follows (auto: from its name again, as "
+          "cocina, dormitorio, bano, despacho, garaje... in Spanish or English). other: no "
+          "automatic furniture.",
+          {"room": ROOM, "level": LEVEL,
+           "kind": {"type": "string", "enum": list(interior_edits.KIND_CHOICES)}},
+          ["room", "kind"]),
+    _tool("auto_furnish", "Furnish automatically",
+          "The automatic furniture of a room, or of every room (without room): what its kind "
+          "needs (a bed against the wall opposite the door with nightstands and a wardrobe; a "
+          "sink under the window, a stove, a fridge and counters along the walls, an island in a "
+          "big kitchen; a sofa facing the window with a coffee table and a TV unit; a toilet, a "
+          "washbasin and a shower or a bath...), only where it fits: door swings and the space "
+          "in front of the windows stay free, nothing overlaps, and what does not fit is said. "
+          "It replaces the pieces placed by hand in those rooms. doors (default true): first an "
+          "interior door to every room that cannot be reached.",
+          {"room": dict(ROOM, description="A room (default: every room)."), "level": LEVEL,
+           "doors": {"type": "boolean", "default": True}}),
+    _tool("clear_furniture", "Clear the furniture",
+          "Take the furniture out of a room (it stays empty), or out of the whole house.",
+          {"room": dict(ROOM, description="A room (default: the whole house)."), "level": LEVEL}),
+    _tool("add_furniture", "Add a piece of furniture",
+          "A piece of furniture in a room: at x, y (its centre, metres from the south-west "
+          "corner of the room) or, without them, where it fits best (against a wall, or in the "
+          "middle for a table, an island or a car). Without a room: the first room of a kind "
+          "that has that piece. It must fit: inside the room, not on another piece, not in a "
+          "door swing; nothing taller than a sill in front of a window.",
+          {"type": {"type": "string", "enum": sorted(catalogue.TYPES)},
+           "room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "rotation": ROTATION,
+           "width": dict(NUMBER, description="Metres along its front (default: of its type)."),
+           "depth": dict(NUMBER, description="Metres from its back to its front."),
+           "height": NUMBER}, ["type"]),
+    _tool("move_furniture", "Move a piece of furniture",
+          "Move a piece (item: its id, as bed or counter_2, or its type) to x, y in its room "
+          "(from the room's south-west corner) or by dx, dy metres, and/or turn it. Its group "
+          "goes with it, keeping its places around it (turned around its centre): a bed with "
+          "its nightstands, a sofa with its coffee table and armchairs. The whole group must "
+          "fit there, or nothing moves. A nightstand or an armchair moved on its own leaves "
+          "its group when it ends up away from its bed or table.",
+          {"item": ITEM, "room": ROOM, "level": LEVEL, "x": NUMBER, "y": NUMBER, "dx": NUMBER,
+           "dy": NUMBER, "rotation": ROTATION}, ["item"]),
+    _tool("remove_furniture", "Remove a piece of furniture",
+          "Take a piece away (item: its id, or its type: the last of that type in the room), "
+          "with its group (a bed's nightstands, a sofa's coffee table and armchairs).",
+          {"item": ITEM, "room": ROOM, "level": LEVEL}, ["item"]),
+    # the stairs (blender/model/stairs.py): from a room of one floor up to the next; the floor
+    # above gets an opening (with a guard rail) over every tread with less than 2 m headroom.
+    _tool("add_stair", "Add a stair",
+          "A stair from a room up to the next floor: straight, L (a landing, turning left), U "
+          "(a landing, back beside the first flight) or spiral (around a column). Its steps "
+          "follow the floor height by building-code rules (risers <= 0.19 m, treads >= 0.25 m, "
+          "2R + T = 0.63 m, 2 m headroom; a spiral: risers <= 0.22 m, treads >= 0.20 m on the "
+          "walk line). At x, y (its centre, metres from the room's south-west corner; rotation: "
+          "0 = the first flight climbs north) or, without them, where it fits best (against "
+          "the walls, away from the doors). Without a room: a hall, a living room or the "
+          "largest room of the floor (level, default the ground floor). It must fit: inside "
+          "the room, clear of the door swings, the other stairs and the furniture placed by "
+          "hand, with free space in front of its first step; its opening must be inside one "
+          "room of the floor above (it never cuts a wall). The automatic furniture moves away.",
+          {"type": {"type": "string", "enum": list(stairs.TYPES), "default": "straight"},
+           "room": ROOM, "level": dict(LEVEL, description="The floor it starts on."),
+           "x": NUMBER, "y": NUMBER, "rotation": ROTATION,
+           "width": dict(NUMBER, description="Clear width of the flights (of the treads of a "
+                                             "spiral), %g to %g m (default 0.9; spiral 0.8)."
+                         % (stairs.MIN_WIDTH, stairs.MAX_WIDTH))}),
+    _tool("move_stair", "Move a stair",
+          "Move a stair (item: its id, as stair or stair_2; without it: the only stair) to x, y "
+          "in its room or by dx, dy metres, and/or turn it (rotation in degrees); room: into "
+          "another room of the same floor (where it fits best without x, y). Its opening "
+          "moves with it. It must fit there, or nothing moves.",
+          {"item": dict(ITEM, description="The stair: its id (see house.stairs)."), "room": ROOM,
+           "x": NUMBER, "y": NUMBER, "dx": NUMBER, "dy": NUMBER, "rotation": ROTATION}),
+    _tool("remove_stair", "Remove a stair",
+          "Take a stair away (item: its id; without it: the only stair); its opening closes.",
+          {"item": dict(ITEM, description="The stair: its id (see house.stairs).")}),
+    _tool("set_stair_type", "Change the type of a stair",
+          "Make a stair straight, L, U or spiral (and/or another width): in the same place if "
+          "it fits there, else where it fits best in its room.",
+          {"type": {"type": "string", "enum": list(stairs.TYPES)},
+           "item": dict(ITEM, description="The stair: its id (see house.stairs)."),
+           "width": NUMBER}, ["type"]),
 ]
 _at = [t["name"] for t in TOOLS].index("create_house") + 1
 TOOLS[_at:_at] = MODEL_TOOLS[:1]  # delete_house after create_house

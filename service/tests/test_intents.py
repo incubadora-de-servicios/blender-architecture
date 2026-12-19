@@ -265,3 +265,125 @@ def test_language_of_a_sentence():
     assert intents.language("añade una ventana al salón") == 1
     assert intents.language("add a window to the living room") == 0
     assert intents.language("12 x 9") == 0 and intents.language("12 x 9", 1) == 1  # a tie keeps it
+
+
+# -- the interior (blender/interior/) ------------------------------------------------------
+
+
+def furnished_house():
+    h, _ = cmds.execute(house(), [{"action": "auto_furnish"}], EXAMPLES)
+    return h
+
+
+@pytest.mark.parametrize("text, lang, expected", [
+    ("pon una isla en la cocina", ES, [{"action": "add_furniture", "type": "island", "room": "cocina"}]),
+    ("añade una cama al dormitorio", ES, [{"action": "add_furniture", "type": "bed", "room": "dormitorio"}]),
+    ("amuebla la casa", ES, [{"action": "auto_furnish"}]),
+    ("amuebla el salón", ES, [{"action": "auto_furnish", "room": "salon"}]),
+    ("furnish the house", EN, [{"action": "auto_furnish"}]),
+    ("quita el sofá", ES, [{"action": "remove_furniture", "item": "sofa"}]),
+    ("remove the wardrobe from the bedroom", EN, [{"action": "remove_furniture", "item": "wardrobe", "room": "dormitorio"}]),
+    ("la cocina es un comedor", ES, [{"action": "set_room_kind", "room": "cocina", "kind": "dining"}]),
+    ("the kitchen is an office", EN, [{"action": "set_room_kind", "room": "cocina", "kind": "office"}]),
+    ("convierte el dormitorio en despacho", ES, [{"action": "set_room_kind", "room": "dormitorio", "kind": "office"}]),
+    ("vacía el salón", ES, [{"action": "clear_furniture", "room": "salon"}]),
+    ("quita todos los muebles", ES, [{"action": "clear_furniture"}]),
+    ("mueve la cama 50 cm al oeste", ES, [{"action": "move_furniture", "item": "bed", "dx": -0.5, "dy": 0}]),
+    ("pon dos sillones en el salón", ES, [{"action": "add_furniture", "type": "armchair", "room": "salon"}] * 2),
+    ("add a coffee table to the living room and remove the bookshelf", EN,
+     [{"action": "add_furniture", "type": "coffee_table", "room": "salon"},
+      {"action": "remove_furniture", "item": "bookshelf"}]),
+    ("añade un dormitorio", ES, [{"action": "create_room", "name": "dormitorio_2", "width": 4.0, "depth": 3.0}]),
+])
+def test_furniture_sentences(text, lang, expected):
+    u = understand(text, lang, h=furnished_house())
+    assert u.question is None, u.question
+    assert u.commands == expected
+
+
+def test_the_office_is_a_bedroom():
+    h = house()
+    h.floors[0].rooms[1].name = "despacho"  # cocina -> despacho
+    h.floors[0].windows = [w for w in h.floors[0].windows if "cocina" not in w.wall]
+    u = understand("el despacho es un dormitorio", ES, h=h)
+    assert u.commands == [{"action": "set_room_kind", "room": "despacho", "kind": "bedroom"}]
+
+
+def test_turn_a_piece_from_its_rotation():
+    h = furnished_house()
+    u = understand("gira la cama", ES, h=h)
+    bed = next(p for p in __import__("blender.interior.layout", fromlist=["x"]).furnish(h).pieces() if p.id == "bed")
+    assert u.commands == [{"action": "move_furniture", "item": "bed", "rotation": (bed.rotation + 90) % 360}]
+
+
+def test_a_room_with_an_explicit_kind_is_found_by_that_kind():
+    h = house()
+    h.floors[0].rooms[1].name = "room_2"
+    h.floors[0].rooms[1].kind = "kitchen"
+    h.floors[0].windows = [w for w in h.floors[0].windows if "cocina" not in w.wall]
+    u = understand("pon una isla en la cocina", ES, h=h)
+    assert u.commands == [{"action": "add_furniture", "type": "island", "room": "room_2"}]
+
+
+def test_render_of_the_interior():
+    u = understand("render del interior", ES)
+    assert u.render == "normal" and u.interior and u.to_dict()["other"]["interior"] is True
+    assert not understand("render", EN).interior
+
+
+# -- stairs (blender/model/stairs.py) -----------------------------------------------------------------
+
+
+def two_storey():
+    """The cottage with a floor above (a copy of the ground floor)."""
+    from blender.model import edits
+
+    h = house()
+    edits.set_floors(h, 2)
+    edits.snap(h)
+    return h
+
+
+@pytest.mark.parametrize("text, lang, expected", [
+    ("añade una escalera de caracol en el salón", ES, [{"action": "add_stair", "room": "salon", "type": "spiral"}]),
+    ("pon una escalera en L en la cocina", ES, [{"action": "add_stair", "room": "cocina", "type": "L"}]),
+    ("añade una escalera en U", ES, [{"action": "add_stair", "type": "U"}]),
+    ("añade una escalera", ES, [{"action": "add_stair", "type": "straight"}]),
+    ("add a spiral staircase in the living room", EN, [{"action": "add_stair", "room": "salon", "type": "spiral"}]),
+    ("add a straight stair", EN, [{"action": "add_stair", "type": "straight"}]),
+])
+def test_add_a_stair(text, lang, expected):
+    h = two_storey()
+    u = understand(text, lang, h=h)
+    assert u.question is None, u.question
+    assert u.commands == expected
+    done, _ = cmds.execute(h, u.commands, EXAMPLES)
+    assert len(done.stairs) == 1 and done.stairs[0].type == expected[0]["type"]
+
+
+@pytest.mark.parametrize("text, lang, expected", [
+    ("cambia la escalera a una en U", ES, [{"action": "set_stair_type", "type": "U"}]),
+    ("haz la escalera de caracol", ES, [{"action": "set_stair_type", "type": "spiral"}]),
+    ("la escalera es recta", ES, [{"action": "set_stair_type", "type": "straight"}]),
+    ("change the stairs to a spiral", EN, [{"action": "set_stair_type", "type": "spiral"}]),
+    ("quita la escalera", ES, [{"action": "remove_stair"}]),
+    ("remove the stairs", EN, [{"action": "remove_stair"}]),
+    ("mueve la escalera 50 cm al oeste", ES, [{"action": "move_stair", "dx": -0.5, "dy": 0}]),
+])
+def test_change_move_or_remove_the_stair(text, lang, expected):
+    from blender.model import edits
+
+    h = two_storey()
+    edits.add_stair(h, type="L", room="salon")
+    u = understand(text, lang, h=h)
+    assert u.question is None, u.question
+    assert u.commands == expected
+
+
+def test_turn_the_stair_from_its_rotation():
+    from blender.model import edits
+
+    h = two_storey()
+    edits.add_stair(h, type="spiral", room="salon")
+    u = understand("gira la escalera", ES, h=h)
+    assert u.commands == [{"action": "move_stair", "rotation": (h.stairs[0].rotation + 90) % 360}]

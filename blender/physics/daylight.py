@@ -108,7 +108,7 @@ def study(h) -> Dict:
             area = sum(a for a, _ in parts)
             r = sum(a * x for a, x in parts) / area
             df = average_df(t, glazed, theta, area, r)
-            k = kind(room.name)
+            k = kind(room.kind if room.kind is not None else room.name)
             target = TARGETS.get(k)
             rooms.append({"room": room.name, "level": f.level, "kind": k, "windows": len(windows),
                           "window_area": round(window_area, 2), "glazed_area": round(glazed, 2),

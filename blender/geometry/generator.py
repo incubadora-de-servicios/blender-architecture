@@ -30,6 +30,7 @@ from ..environment import terrain as terrain_mod
 from ..environment import vegetation as vegetation_mod
 from ..animation import timeline
 from ..materials import palette
+from ..model import stairs as stairs_model
 from . import common, door, roof as roof_mod, room as room_mod, wall as wall_mod
 
 SCENE_KEY = "aig_house"
@@ -85,6 +86,8 @@ def generate_house(
         "floors": [],
         "roof": [],
         "openings": [],
+        "furniture": [],
+        "stairs": [],
         "environment": [],
     }
 
@@ -99,7 +102,8 @@ def generate_house(
         # the construction animation finds each element by its target (animation/timeline.py)
         index = {id(op): i for i, op in enumerate(storey.openings)}
 
-        slabs = room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll)
+        slabs = room_mod.build_floor_slabs(storey, base_z=base_z, coll=floors_coll,
+                                           holes=stairs_model.holes(house, storey.level))
         tag(slabs, timeline.floor_target(storey.level), storey.level)
         created["floors"].extend(slabs)
 
@@ -143,6 +147,20 @@ def generate_house(
         part = str(obj.get("aig_type", "")).replace("roof_", "")
         tag([obj], timeline.roof_target(part), top)
         created["roof"].append(obj)
+
+    # the interior (blender/interior/): it appears with the floor of its storey
+    from ..interior import furniture as furniture_mod
+
+    for obj in furniture_mod.build_furniture(house):
+        tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
+        created["furniture"].append(obj)
+
+    # the stairs (blender/model/stairs.py): they appear with the floor they start on
+    from . import stairs as stairs_mod
+
+    for obj in stairs_mod.build_stairs(house):
+        tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
+        created["stairs"].append(obj)
 
     if environment:
         created["environment"].extend(build_environment(house, scene))
@@ -311,7 +329,7 @@ def setup_camera_and_light(
         for sub in house_coll.children:
             if sub.name.endswith(("Environment", "Rig")):
                 continue  # frame the building, not the terrain
-            objects.extend(sub.objects)
+            objects.extend(o for o in sub.objects if not o.hide_render)  # (a cutaway hides some)
     lo, hi, centre = common.frame_scene(objects)
     radius = max((hi - lo).length / 2.0, 1.0)
 

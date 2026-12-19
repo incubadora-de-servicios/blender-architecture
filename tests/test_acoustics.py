@@ -122,3 +122,59 @@ def test_every_example_runs():
     for name in ("small_house", "cottage", "medieval_house"):
         s = A.study(House.load(os.path.join(REPO, "examples", name + ".json")))
         assert all(0.1 < r["t"] < 10 for r in s["rooms"])
+
+
+@pytest.mark.parametrize("room_name, room_kind, protected, category, limit", [
+    ("cocina", "living", True, "estancia", 37),
+    ("dormitorio", "kitchen", False, "estancia", 37),
+    ("cocina", "dining", True, "estancia", 37),
+    ("cocina", "bedroom", True, "dormitorio", 42),
+    ("dormitorio", "bathroom", False, "estancia", 37),
+    ("dormitorio", "hall", False, "estancia", 37),
+    ("dormitorio", "garage", False, "estancia", 37),
+    ("cocina", "office", True, "estancia", 37),
+    ("dormitorio", "storage", False, "estancia", 37),
+    ("dormitorio", "porch", False, "estancia", 37),
+    ("cocina", "other", True, "estancia", 37),
+])
+def test_explicit_kind_overrides_name_without_changing_sound(room_name, room_kind, protected, category, limit):
+    house = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    edits.set_site(house, ld=72)
+    legacy = A.study(house)
+    model_room = next(room for floor in house.floors for room in floor.rooms if room.name == room_name)
+    model_room.kind = room_kind
+    house.validate()
+    study = A.study(house)
+    result = next(room for room in study["rooms"] if room["room"] == room_name)
+    before = next(room for room in legacy["rooms"] if room["room"] == room_name)
+    assert result["protected"] is protected and result["kind"] == category
+    classification = {"protected", "kind", "facade", "roof"}
+    assert {key: value for key, value in result.items() if key not in classification} == \
+        {key: value for key, value in before.items() if key not in classification}
+    for surface in ("facade", "roof"):
+        part = result[surface]
+        assert part["limit"] == limit
+        assert part["pass"] == (part["d2m_nt_atr"] >= limit if protected else None)
+        assert {key: value for key, value in part.items() if key not in {"limit", "pass"}} == \
+            {key: value for key, value in before[surface].items() if key not in {"limit", "pass"}}
+    checks = [check for check in study["checks"] if check["check"].endswith(" " + room_name)]
+    assert len(checks) == (2 if protected else 0)
+    assert all(check["limit"] == limit for check in checks)
+    model_room.kind = None
+    assert A.study(house) == legacy
+
+
+@pytest.mark.parametrize("example, room_name, protected, category, limit", [
+    ("cottage", "salon", True, "estancia", 37),
+    ("cottage", "cocina", False, "estancia", 37),
+    ("cottage", "dormitorio", True, "dormitorio", 42),
+    ("medieval_house", "hall", False, "estancia", 37),
+])
+def test_absent_kind_keeps_name_based_protection(example, room_name, protected, category, limit):
+    house = House.load(os.path.join(REPO, "examples", example + ".json"))
+    edits.set_site(house, ld=72)
+    model_room = next(room for floor in house.floors for room in floor.rooms if room.name == room_name)
+    assert model_room.kind is None and "kind" not in model_room.to_dict()
+    result = next(room for room in A.study(house)["rooms"] if room["room"] == room_name)
+    assert result["protected"] is protected and result["kind"] == category
+    assert result["facade"]["limit"] == limit

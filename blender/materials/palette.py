@@ -59,6 +59,17 @@ PALETTE: Dict[str, MaterialSpec] = {
     "MORTAR": MaterialSpec("MORTAR", (0.74, 0.70, 0.62, 1.0), roughness=0.95),
     "BEAM": MaterialSpec("BEAM", (0.25, 0.16, 0.09, 1.0), roughness=0.75),
     "ROOF_RIDGE": MaterialSpec("ROOF_RIDGE", (0.40, 0.14, 0.08, 1.0), roughness=0.65),
+    # the interior (blender/interior/): furniture
+    "FURNITURE": MaterialSpec("FURNITURE", (0.40, 0.24, 0.12, 1.0), roughness=0.6),
+    "FABRIC": MaterialSpec("FABRIC", (0.19, 0.26, 0.32, 1.0), roughness=0.95),
+    "CUSHION": MaterialSpec("CUSHION", (0.58, 0.46, 0.28, 1.0), roughness=0.95),
+    "LINEN": MaterialSpec("LINEN", (0.83, 0.79, 0.71, 1.0), roughness=0.9),
+    "CERAMIC": MaterialSpec("CERAMIC", (0.88, 0.86, 0.82, 1.0), roughness=0.15),
+    "METAL": MaterialSpec("METAL", (0.34, 0.36, 0.38, 1.0), roughness=0.35, metallic=0.9),
+    "COUNTERTOP": MaterialSpec("COUNTERTOP", (0.69, 0.66, 0.60, 1.0), roughness=0.3),
+    "SCREEN": MaterialSpec("SCREEN", (0.02, 0.022, 0.025, 1.0), roughness=0.2),
+    "CAR_PAINT": MaterialSpec("CAR_PAINT", (0.33, 0.05, 0.03, 1.0), roughness=0.25, metallic=0.4),
+    "POT": MaterialSpec("POT", (0.47, 0.15, 0.06, 1.0), roughness=0.85),
 }
 
 
@@ -131,6 +142,7 @@ def _build(mat, key: str, style: Optional[str]) -> bool:
         "WOOD": lambda: wood.build(mat, "WOOD", style),
         "FRAME": lambda: wood.build(mat, "FRAME", style),
         "BEAM": lambda: wood.build(mat, "BEAM"),
+        "FURNITURE": lambda: wood.build(mat, "FURNITURE"),
         "ROOF": lambda: roof.build(mat, style),
         "ROOF_RIDGE": lambda: roof.build(mat, style, ridge=True),
         "PLASTER": lambda: _build_plaster(mat, style),

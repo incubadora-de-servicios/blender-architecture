@@ -69,3 +69,52 @@ def test_room_kinds_and_targets():
     assert {c["check"] for c in s["checks"]} == {"DF salon", "DF cocina", "DF dormitorio"}
     m = D.study(House.load(os.path.join(REPO, "examples", "medieval_house.json")))
     assert next(r for r in m["rooms"] if r["room"] == "hall")["target"] is None
+
+
+@pytest.mark.parametrize("room_name, room_kind, category, target", [
+    ("cocina", "living", "living", 1.5),
+    ("dormitorio", "kitchen", "kitchen", 2.0),
+    ("cocina", "dining", "living", 1.5),
+    ("cocina", "bedroom", "bedroom", 1.0),
+    ("dormitorio", "bathroom", "other", None),
+    ("dormitorio", "hall", "other", None),
+    ("dormitorio", "garage", "other", None),
+    ("cocina", "office", "living", 1.5),
+    ("dormitorio", "storage", "other", None),
+    ("dormitorio", "porch", "other", None),
+    ("cocina", "other", "living", 1.5),
+])
+def test_explicit_kind_overrides_name_without_changing_daylight(room_name, room_kind, category, target):
+    house = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    legacy = D.study(house)
+    model_room = next(room for floor in house.floors for room in floor.rooms if room.name == room_name)
+    model_room.kind = room_kind
+    house.validate()
+    study = D.study(house)
+    result = next(room for room in study["rooms"] if room["room"] == room_name)
+    before = next(room for room in legacy["rooms"] if room["room"] == room_name)
+    assert result["kind"] == category and result["target"] == target
+    assert result["pass"] == (None if target is None else result["df"] >= target)
+    classification = {"kind", "target", "pass"}
+    assert {key: value for key, value in result.items() if key not in classification} == \
+        {key: value for key, value in before.items() if key not in classification}
+    checks = [check for check in study["checks"] if check["check"] == "DF " + room_name]
+    assert len(checks) == (0 if target is None else 1)
+    if checks:
+        assert checks[0]["limit"] == target and checks[0]["pass"] == result["pass"]
+    model_room.kind = None
+    assert D.study(house) == legacy
+
+
+@pytest.mark.parametrize("example, room_name, category, target", [
+    ("cottage", "salon", "living", 1.5),
+    ("cottage", "cocina", "kitchen", 2.0),
+    ("cottage", "dormitorio", "bedroom", 1.0),
+    ("medieval_house", "hall", "other", None),
+])
+def test_absent_kind_keeps_name_based_targets(example, room_name, category, target):
+    house = House.load(os.path.join(REPO, "examples", example + ".json"))
+    model_room = next(room for floor in house.floors for room in floor.rooms if room.name == room_name)
+    assert model_room.kind is None and "kind" not in model_room.to_dict()
+    result = next(room for room in D.study(house)["rooms"] if room["room"] == room_name)
+    assert result["kind"] == category and result["target"] == target

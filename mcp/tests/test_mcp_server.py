@@ -282,6 +282,29 @@ def test_terrace_tools(session):
     assert call(session, "undo")["structuredContent"]["house"]["terraces"][0]["id"] == "terrace"
 
 
+def test_terrace_round_the_corner_raised_with_steps(session):
+    """Josemi's answer 3 on #35: wrap (an L), height and steps through MCP and the sentence."""
+    call(session, "create_house", example="cottage")
+    made = call(session, "add_terrace", side="south", wrap=["east"], height=0.6, position=0.3, door=True)
+    assert not made["isError"], made["content"][0]["text"]
+    (t,) = made["structuredContent"]["terraces"]
+    assert [g["side"] for g in t["legs"]] == ["south", "east"] and t["wrap"] == [{"side": "east", "width": 4.0}]
+    assert t["height"] == 0.6 and t["top"] == 0.6 and t["railing"] is True
+    assert t["steps_down"]["risers"] == 4 and t["steps_down"]["side"] in ("south", "west")
+    tools = {x["name"]: x for x in rpc(session, "tools/list")["result"]["tools"]}
+    props = tools["add_terrace"]["inputSchema"]["properties"]
+    assert {"wrap", "height", "steps"} <= set(props) and "none" in props["steps"]["enum"]
+    bad = call(session, "add_terrace", side="north", level=0, wrap=["south"])
+    assert bad["isError"] and "next facade" in bad["content"][0]["text"]
+    call(session, "undo")
+    said = call(session, "interpret", text="Añade una terraza en L al sur y al este elevada 60 cm")["structuredContent"]
+    assert said["commands"] == [{"action": "add_terrace", "side": "south", "wrap": ["east"], "height": 0.6, "door": True}]
+    done = call(session, "execute_commands", commands=said["commands"])
+    assert not done["isError"], done["content"][0]["text"]
+    codes = {p["code"] for p in call(session, "check_house")["structuredContent"]["problems"]}
+    assert not {"terrace_detached", "terrace_no_door", "terrace_no_steps"} & codes
+
+
 def test_structured_content_matches_the_output_schema(session):
     """The official SDK validates structuredContent against outputSchema: so do we."""
     jsonschema = pytest.importorskip("jsonschema")

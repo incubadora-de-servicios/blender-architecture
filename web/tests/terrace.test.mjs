@@ -27,6 +27,20 @@ test("every terrace is where Python puts it", () => {
       assert.equal(p.axis, want.axis, want.id);
       p.rect.forEach((v, k) => assert.ok(close(v, want.rect[k]), `${name} ${want.id} rect ${p.rect} != ${want.rect}`));
       assert.ok(close(p.top, want.top) && close(p.line, want.line), `${name} ${want.id} top/line`);
+      assert.equal(p.legs.length, want.legs.length, `${name} ${want.id} legs`);
+      p.legs.forEach((g, k) => {
+        assert.equal(g.side, want.legs[k].side);
+        g.rect.forEach((v, j) => assert.ok(close(v, want.legs[k].rect[j]), `${name} ${want.id} leg ${k} rect ${g.rect}`));
+        g.quad.forEach((q, j) => assert.ok(close(q[0], want.legs[k].quad[j][0]) && close(q[1], want.legs[k].quad[j][1]),
+          `${name} ${want.id} leg ${k} quad ${JSON.stringify(g.quad)} != ${JSON.stringify(want.legs[k].quad)}`));
+      });
+      if (want.steps === null) assert.equal(p.steps, null, `${name} ${want.id}: no steps`);
+      else {
+        assert.ok(p.steps, `${name} ${want.id}: steps`);
+        for (const k of ["side", "risers", "door"]) assert.equal(p.steps[k], want.steps[k], `${name} ${want.id} steps ${k}`);
+        for (const k of ["width", "riser", "tread"]) assert.ok(close(p.steps[k], want.steps[k]), `${name} ${want.id} steps ${k}`);
+        for (const k of ["at", "foot"]) p.steps[k].forEach((v, j) => assert.ok(close(v, want.steps[k][j]), `${name} ${want.id} steps ${k}`));
+      }
     });
   }
 });
@@ -67,4 +81,25 @@ test("the tool: a click on an outside wall makes add_terrace on its facade, cent
   assert.ok(res.command.position >= 0.2 && res.command.position <= 0.3, String(res.command.position));
   const inner = { ...south, exterior: false };
   assert.ok(T.addTerrace(h, inner, 1, [0, -1]).problem);
+});
+
+test("round the corners and down the steps: an L, a U, raised decks", () => {
+  const co = fx.houses.corners.house, ps = T.placed(co);
+  const l = ps.find((p) => p.terrace.wrap && p.terrace.wrap.length === 1), u = ps.find((p) => p.terrace.wrap && p.terrace.wrap.length === 2);
+  assert.deepEqual(l.legs.map((g) => g.side), ["south", "east"]);
+  assert.deepEqual(u.legs.map((g) => g.side), ["west", "north", "east"]);
+  // mitred: the two legs of the L share the diagonal from the house corner to the outer corner
+  const [a, b] = l.legs, shared = a.quad.filter((q) => b.quad.some((r) => close(q[0], r[0]) && close(q[1], r[1])));
+  assert.equal(shared.length, 2);
+  assert.ok(l.steps && l.steps.risers === 4, JSON.stringify(l.steps));  // 0.6 m: 4 risers of 0.15
+  assert.equal(u.steps, null);  // level with the floor: no steps
+  const st = fx.houses.steps.house, sp = T.placed(st);
+  const front = sp.find((p) => p.terrace.side === "south");
+  assert.ok(front.steps.door && front.steps.side === "south", JSON.stringify(front.steps));
+  assert.equal(sp.find((p) => p.terrace.side === "west").steps.side, "north");
+  assert.equal(sp.find((p) => p.terrace.side === "east").steps, null);  // steps: none
+  // the steps are drawn: more deck solids than without them
+  const flat = { ...st, terraces: st.terraces.map((t) => ({ ...t, steps: "none" })) };
+  const n = (h) => T.placed(h).reduce((s, p) => s + T.pieces(h, p).length, 0);
+  assert.ok(n(st) > n(flat));
 });

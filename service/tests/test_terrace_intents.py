@@ -60,3 +60,41 @@ def test_readme_29_end_to_end():
     assert not {"terrace_detached", "terrace_no_door"} & {q.code for q in rules.check(new)}
     again = intents.understand("Crea una casa con una terraza al sur", House.simple(), lang=1, examples=EXAMPLES)
     assert [c["action"] for c in again.commands] == ["create_house", "add_terrace"]
+
+
+@pytest.mark.parametrize("text,lang,expected", [
+    ("Añade una terraza en L al sur y al este", 1,
+     {"action": "add_terrace", "side": "south", "wrap": ["east"], "door": True}),
+    ("añade una terraza al sur que da la vuelta a la esquina", 1,
+     {"action": "add_terrace", "side": "south", "wrap": ["east"], "door": True}),
+    ("añade una terraza en U al oeste", 1,
+     {"action": "add_terrace", "side": "west", "wrap": ["south", "east"], "door": True}),
+    ("add an L-shaped terrace on the south and east", 0,
+     {"action": "add_terrace", "side": "south", "wrap": ["east"], "door": True}),
+    ("add a terrace facing north wrapping round the corner", 0,
+     {"action": "add_terrace", "side": "north", "wrap": ["west"], "door": True}),
+    ("añade una terraza al sur elevada 60 cm", 1,
+     {"action": "add_terrace", "side": "south", "height": 0.6, "door": True}),
+    ("añade una terraza elevada al este con escalones al norte", 1,
+     {"action": "add_terrace", "side": "east", "height": 0.5, "steps": "north", "door": True}),
+    ("add a terrace to the west raised 0.8 m without steps", 0,
+     {"action": "add_terrace", "side": "west", "height": 0.8, "steps": "none", "door": True}),
+    ("Añade una terraza en L al sur y al este elevada 60 cm", 1,
+     {"action": "add_terrace", "side": "south", "wrap": ["east"], "height": 0.6, "door": True}),
+])
+def test_round_the_corner_raised_and_steps(text, lang, expected):
+    """Josemi's answer 3 on #35: terraces round the corners, raised decks and their steps."""
+    u = intents.understand(text, cottage(), lang=lang, examples=EXAMPLES)
+    assert u.question is None and u.commands == [expected], (u.commands, u.question)
+
+
+def test_an_l_with_steps_runs_and_a_plain_porche_stays_a_room():
+    h = cottage()
+    u = intents.understand("Añade una terraza en L al sur y al este elevada 60 cm", h, lang=1, examples=EXAMPLES)
+    new, changes = cmds.execute(h, u.commands, EXAMPLES)
+    (p,) = terrace.placed(new)
+    assert [g.side for g in p.legs] == ["south", "east"] and p.steps is not None
+    assert p.terrace.has_railing  # 0.6 m above the garden
+    assert not {"terrace_no_steps", "terrace_detached", "terrace_no_door"} & {x.code for x in rules.check(new)}
+    porche = intents.understand("añade un porche", cottage(), lang=1, examples=EXAMPLES)
+    assert all(c["action"] != "add_terrace" for c in porche.commands)

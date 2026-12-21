@@ -1153,3 +1153,23 @@ def test_terraces_build_one_object_each_in_their_place():
     names = {s.material.name for s in balcony.material_slots if s.material}
     assert any("GLASS" in n.upper() for n in names)  # the modern railing is glass
     assert len(objects_of_type("door_leaf")) == sum(len(f.doors) for f in house.floors)
+
+
+def test_an_l_terrace_mitred_with_steps_down_to_the_garden():
+    """Josemi's answer 3 on #35: a deck round the south-east corner, raised, with its steps."""
+    from blender.model import edits, terrace
+
+    reset_scene()
+    house = House.simple(width=10, depth=8)
+    edits.add_terrace(house, side="south", wrap=["east"], height=0.6, cover="pergola", door=True)
+    house.style = "scandinavian"
+    generator.generate_house(house, environment=False)
+    (obj,) = objects_of_type("terrace")
+    (p,) = terrace.placed(house)
+    assert obj["aig_sides"] == "south,east" and obj["aig_steps"] == p.steps.risers - 1 == 3
+    lo, hi = world_bounds(obj)
+    x0, y0, x1, y1 = p.rect
+    assert lo.x <= min(x0, p.steps.foot[0]) + 0.1 and hi.x >= x1 - 0.1  # both legs, round the corner
+    assert lo.y <= min(y0, p.steps.foot[1]) + 0.1 and hi.y >= y1 - 0.1
+    assert lo.z <= terrace.GROUND + 0.01  # down to the garden (the skirting, the steps)
+    assert hi.z >= house.base_z(0) + house.floor(0).height - 0.5  # the pergola

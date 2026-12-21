@@ -150,3 +150,130 @@ def test_the_garden_path_starts_past_a_deck_in_front_of_the_door():
     (p,) = terrace.placed(h)
     start = Layout(h).path[0]
     assert start[1] < p.rect[1] and start[1] == pytest.approx(before[1] - p.terrace.depth)
+
+
+# ---------------------------------------------------------------------------------------------
+# round the corners (wrap) and down to the garden (height, steps): Josemi's answer 3 on #35
+# ---------------------------------------------------------------------------------------------
+
+
+def test_an_l_round_the_south_east_corner_is_two_mitred_legs():
+    h = House.simple(width=10, depth=8)
+    edits.add_terrace(h, side="south", wrap=["east"], door=True)
+    (p,) = terrace.placed(h)
+    south, east = p.legs
+    assert (south.side, east.side) == ("south", "east")
+    assert south.span == (6.0, 10.0) and south.ends == (False, True)  # from the corner, 4 m
+    assert east.span == (0.0, 4.0) and east.ends == (True, False)
+    # the mitre: both legs end on the diagonal from the house corner (10, 0) to (12.5, -2.5)
+    shared = set(south.quad) & set(east.quad)
+    assert shared == {(10.0, 0.0), (12.5, -2.5)}
+    assert p.rect == (6.0, -2.5, 12.5, 4.0)
+    assert terrace.touching(h, p) == pytest.approx(8.0)
+    assert h.terraces[0].to_dict()["wrap"] == [{"side": "east", "width": 4.0}]
+    again = House.from_dict(h.to_dict())
+    assert again.to_dict() == h.to_dict()
+    assert not {"terrace_detached", "terrace_no_door", "terrace_no_steps"} & set(codes(h))
+
+
+def test_a_u_and_the_old_json_is_the_same():
+    h = House.simple(width=12, depth=9)
+    edits.add_terrace(h, side="west", wrap=["north", {"side": "east", "width": 3.0}], cover="roof", depth=2.0)
+    (p,) = terrace.placed(h)
+    assert [g.side for g in p.legs] == ["west", "north", "east"]
+    assert p.legs[1].span == (0.0, 12.0) and p.legs[1].ends == (True, True)  # corner to corner
+    assert p.legs[0].span == (5.0, 9.0) and p.legs[2].span == (6.0, 9.0)
+    # a plain terrace: no wrap / height / steps keys (the JSON of before)
+    plain = House.simple(width=10, depth=8)
+    edits.add_terrace(plain, side="south")
+    assert set(plain.to_dict()["terraces"][0]) == {"id", "side", "level", "width", "depth", "position"}
+
+
+def test_wrap_steps_and_height_are_checked():
+    h = House.simple(width=10, depth=8, floors=2)
+    for bad, match in ((dict(wrap=["north"]), "next facade"), (dict(wrap=["east", "south"]), "next facade"),
+                       (dict(wrap=["east", "north", "west"]), "at most 2"),
+                       (dict(level=1, steps="south"), "balcony has no steps"),
+                       (dict(level=1, height=0.5), "only a ground deck"),
+                       (dict(height=3.0), "height is 0 to 2"), (dict(steps="up"), "steps is")):
+        with pytest.raises(ValueError, match=match):
+            edits.add_terrace(h, side="south", **bad)
+        assert h.terraces == []  # nothing left behind
+    with pytest.raises(ValueError, match="no open edge of it faces north"):
+        edits.add_terrace(h, side="south", height=0.6, steps="north")  # its facade side
+
+
+def test_a_raised_deck_gets_steps_in_line_with_the_front_door_and_the_path_starts_at_their_foot():
+    from blender.environment.layout import Layout
+    h = cottage()  # the front door: salon south wall, x = 2.45
+    edits.add_terrace(h, side="south", position=0.3, width=5.0, height=0.6)
+    (p,) = terrace.placed(h)
+    st = p.steps
+    assert st.door and st.side == "south" and st.at == (2.45, -2.5)
+    assert st.risers == 4 and st.riser == pytest.approx(0.15) and st.tread == pytest.approx(0.33)
+    assert st.foot == pytest.approx((2.45, -2.5 - 3 * 0.33))
+    start = Layout(h).path[0]
+    assert start[0] == pytest.approx(2.45) and start[1] == pytest.approx(st.foot[1] - 0.2)
+    assert p.terrace.has_railing  # 0.6 m > 0.55: a railing by default, with a gap for the steps
+    pieces = terrace.pieces(h, p)
+    steps = [pc for pc in pieces if max(v[2] for v in pc[2]) < p.top - 0.1 and pc[0] == pieces[0][0]]
+    assert len(steps) == 3  # three treads under the deck
+    rails = [pc for pc in pieces if pc[0] != pieces[0][0] and min(v[2] for v in pc[1]) > p.top + 0.5]
+    gap = [pc for pc in rails if min(v[1] for v in pc[1]) < -2.4 and
+           min(v[0] for v in pc[1]) < 2.45 < max(v[0] for v in pc[1])]
+    assert not gap  # no top rail across the steps
+    assert "terrace_no_steps" not in codes(h)
+
+
+def test_steps_elsewhere_none_and_the_rule():
+    h = cottage()
+    edits.add_terrace(h, side="east", height=0.5)  # the front door is on the south: toward it
+    (p,) = terrace.placed(h)
+    assert p.steps.side == "south" and not p.steps.door
+    h.terraces[0].steps = "east"
+    (p,) = terrace.placed(h)
+    assert p.steps.side == "east" and p.steps.at == (14.5, 5.0)  # centred on the longest edge
+    h.terraces[0].steps = "none"
+    assert "terrace_no_steps" in codes(h)
+    h.terraces[0].height = 0.15  # one riser: the edge of the deck is the step
+    assert terrace.placed(h)[0].steps is None and "terrace_no_steps" not in codes(h)
+    h.terraces[0].height = None
+    assert terrace.placed(h)[0].top == pytest.approx(terrace.LIFT)  # level with the floor, as before
+
+
+def test_balconies_never_get_steps_and_a_low_deck_none():
+    h = House.simple(width=10, depth=8, floors=2)
+    edits.add_terrace(h, side="north", level=1, wrap=["west"])
+    edits.add_terrace(h, side="south")
+    assert [p.steps for p in terrace.placed(h)] == [None, None]
+
+
+def test_mitred_pieces_pergola_hip_and_roof_hip():
+    h = House.simple(width=10, depth=8)
+    edits.add_terrace(h, side="south", wrap=["east"], cover="pergola")
+    (p,) = terrace.placed(h)
+    pieces = terrace.pieces(h, p, "cottage")
+    decks = [pc for pc in pieces if pc[0] == pieces[0][0] and len(pc[1]) == 4 and pc[2][0][2] == p.top]
+    assert len(decks) == 2  # one trapezoid per leg
+    hips = [pc for pc in pieces if pc[0] != decks[0][0]
+            and (len({v[0] for v in pc[1]}) > 2 or len({v[1] for v in pc[1]}) > 2)]
+    assert hips  # the hip beam along the diagonal (not axis-aligned)
+    edits.remove_terrace(h)
+    edits.add_terrace(h, side="south", wrap=["east"], cover="roof")
+    (p,) = terrace.placed(h)
+    roofs = [pc for pc in terrace.pieces(h, p) if len({v[2] for v in pc[1]}) > 1]
+    assert len(roofs) == 2
+    # both lean-to roofs have the same height on the diagonal: a hip
+    za = {(v[0], v[1]): v[2] for v in roofs[0][1]}
+    zb = {(v[0], v[1]): v[2] for v in roofs[1][1]}
+    common = set(za) & set(zb)
+    assert len(common) == 2 and all(za[k] == pytest.approx(zb[k]) for k in common)
+
+
+def test_the_studies_ignore_terraces():
+    """Josemi's answer 2 on #35: terraces stay out of the physics studies."""
+    from blender.physics import daylight, energy
+    h = cottage()
+    before = (energy.study(h), daylight.study(h))
+    edits.add_terrace(h, side="south", wrap=["east"], cover="roof", height=0.6, door=False)
+    assert (energy.study(h), daylight.study(h)) == before

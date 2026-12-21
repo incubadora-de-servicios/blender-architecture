@@ -80,7 +80,10 @@ HOUSE_OUT = {"type": "object", "properties": {
     "terraces": {"type": "array", "items": {"type": "object"},
                  "description": "The terraces where they are (blender/model/terrace.py): the "
                                 "model, rect [x0, y0, x1, y1], the top of the deck, railing, how "
-                                "many metres lean on a wall (touching) and the doors onto it."},
+                                "many metres lean on a wall (touching) and the doors onto it; "
+                                "legs (side, rect, floor) when it turns a corner; steps_down "
+                                "(side, at, width, risers, riser, tread, foot, door) when it has "
+                                "steps."},
     "render": {"type": "object", "description": "With render: quality, seconds and files."},
     "warnings": {"type": "array", "items": {"type": "object"},
                  "description": "After a change: the problems of the soft rules (check_house) it "
@@ -428,8 +431,15 @@ MODEL_TOOLS = [
           "facade, like a door on a wall), width along the facade, depth out from it. railing "
           "(default: on a balcony), cover none / pergola / roof (a covered porch). door: a door "
           "from the room behind onto it when there is none. It follows the house when rooms move. "
+          "wrap: it turns the corner onto the next facades (an L: [east] after south; a U: two "
+          "sides; or {side, width}), mitred at each corner; its first leg then runs from the corner. "
+          "height: a ground deck raised above the garden (absent: level with the floor); steps: "
+          "auto (a raised deck gets steps down, in line with the front door when it opens onto it "
+          "and the garden path starts at their foot, else toward the door, else on the longest "
+          "free edge), none, or the side they face; risers <= 0.17 m. Balconies have no steps. "
           "Rules: it must lean on an outside wall (terrace_detached), a door should open onto it "
-          "(terrace_no_door).",
+          "(terrace_no_door), a raised deck should have steps (terrace_no_steps). The physics "
+          "studies ignore terraces.",
           {"side": {"type": "string", "enum": list(terrace.SIDES)}, "level": LEVEL,
            "room": dict(ROOM, description="The room it is in front of (its facade, its centre)."),
            "width": dict(NUMBER, description="Along the facade, %g to %g m (default %g; a balcony %g)."
@@ -440,7 +450,15 @@ MODEL_TOOLS = [
            "railing": {"type": "boolean"},
            "cover": {"type": "string", "enum": list(terrace.COVERS), "default": "none"},
            "door": {"type": "boolean", "default": False},
-           "id": {"type": "string", "description": "Its id (default terrace, terrace_2...)."}}),
+           "id": {"type": "string", "description": "Its id (default terrace, terrace_2...)."},
+           "wrap": {"type": "array", "maxItems": terrace.WRAPS,
+                    "items": {"anyOf": [{"type": "string", "enum": list(terrace.SIDES)},
+                                        {"type": "object", "required": ["side"],
+                                         "properties": {"side": {"type": "string", "enum": list(terrace.SIDES)},
+                                                        "width": NUMBER}}]},
+                    "description": "The next facades round the corners, in order (an L: one, a U: two)."},
+           "height": dict(NUMBER, description="A ground deck: its top above the garden, %g to %g m." % terrace.HEIGHT),
+           "steps": {"type": "string", "enum": list(terrace.STEPS), "default": "auto"}}),
     _tool("remove_terrace", "Remove a terrace",
           "Take a terrace or balcony away: by id, or the one on a side (and level); without "
           "either, the last one.",

@@ -48,8 +48,24 @@
         "width": { "type": "number", "minimum": 1, "maximum": 20, "description": "Along the facade (default 4; a balcony 3)." },
         "depth": { "type": "number", "minimum": 0.8, "maximum": 6, "description": "Out from the facade (default 2.5; a balcony 1.4)." },
         "position": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5, "description": "Its centre along the facade: 0 = west / south end, 1 = east / north end." },
-        "railing": { "type": "boolean", "description": "Absent: on a balcony, not on a deck." },
-        "cover": { "type": "string", "enum": ["none", "pergola", "roof"], "default": "none", "description": "pergola: posts, beam and rafters; roof: posts and a lean-to roof (a covered porch)." }
+        "railing": { "type": "boolean", "description": "Absent: on a balcony or a deck higher than 0.55 m, not on a lower deck." },
+        "cover": { "type": "string", "enum": ["none", "pergola", "roof"], "default": "none", "description": "pergola: posts, beam and rafters; roof: posts and a lean-to roof (a covered porch)." },
+        "wrap": {
+          "type": "array",
+          "maxItems": 2,
+          "description": "It turns the corner onto the next facades (an L: one, a U: two; mitred at each corner). Its first leg (side, width) then runs from the corner; a leg between two corners runs the whole facade. Absent: a plain rectangle.",
+          "items": {
+            "type": "object",
+            "required": ["side"],
+            "additionalProperties": false,
+            "properties": {
+              "side": { "type": "string", "enum": ["south", "east", "north", "west"], "description": "The next facade (adjacent to the previous one)." },
+              "width": { "type": "number", "minimum": 1, "maximum": 20, "description": "Along that facade from the corner." }
+            }
+          }
+        },
+        "height": { "type": "number", "minimum": 0, "maximum": 2, "description": "A ground deck raised above the garden: its top (absent: level with the ground floor)." },
+        "steps": { "type": "string", "enum": ["auto", "none", "south", "east", "north", "west"], "default": "auto", "description": "Steps down to the garden from a deck higher than one riser (0.17 m): auto (in line with the front door, or toward it and its path, or on the longest free edge), none, or the side they face. Balconies have none." }
       }
     },
     "stair": {

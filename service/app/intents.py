@@ -170,6 +170,8 @@ CLEAR_FURNITURE = re.compile(r"\b(vacia\w*|desamuebla\w*|sin muebles|no furnitur
 KIND_IS = re.compile(r"\b(?:es|sera|is|will be|en|into|como|as)\s+(?:un|una|a|an|el|la|the|mi|my)?\s*(%s)\b"
                      % "|".join("(?P<k_%s>%s)" % (k, w) for k, w in furniture_catalogue.KIND_WORDS.items()))
 PIECES = [(t, re.compile(r"\b(?:%s)\b" % spec.words)) for t, spec in furniture_catalogue.TYPES.items()]
+#: "una terraza elevada" without a number: its height above the garden (m).
+RAISED = 0.5
 TERRACE = (r"\b(terrazas?|terraces?|balcon(?:es)?|balcony|balconies|decks?|tarimas?|pergolas?|"
            r"porche cubierto|porche abierto|covered porch|open porch|verandas?|galerias?)\b")
 STAIR = re.compile(r"\b(escaleras?|stairs?|staircases?|stairways?|stair case)\b")
@@ -352,7 +354,11 @@ def split(text, low):
         # "un árbol en 16, -3": the comma of a point (x, y) does not split either
         point = out and re.search(r"\b(?:trees?|arbol(?:es)?)\s+(?:at|en|a)\s*\(?\s*-?\d+(?:[.,]\d+)?\s*$",
                                   out[-1].low) and re.match(r"\s*-?\d", c.low)
-        if point or out and re.search(r"\b(entre|between)\b(?!.*\b(y|and)\b)", out[-1].low) \
+        # "una terraza en L al sur y al este": a side after a terrace is another leg of it
+        leg = out and re.search(TERRACE, out[-1].low) and re.match(
+            r"\s*(?:(?:al|el|a la|hacia el|the|to the|on the)\s+)?(?:lado\s+|fachada\s+)?"
+            r"(?:norte|sur|este|oeste|north|south|east|west)\b", c.low)
+        if point or leg or out and re.search(r"\b(entre|between)\b(?!.*\b(y|and)\b)", out[-1].low) \
                 and not re.search(r"\b(entre|between)\b\s*$", out[-1].low):
             prev = out.pop()
             joined = text[prev.start:c.start + len(c.low)]
@@ -667,6 +673,44 @@ class RuleParser(Parser):
         if side:
             slots["side"] = SIDES[side.group(1) or side.group(2)]
             c.cut(side)
+        # round the corner: "en L al sur y al este", "que da la vuelta a la esquina", "en U",
+        # "an L-shaped terrace", "wrapping round the corner" (blender/model/terrace.py wrap)
+        shape = c.take(r"\b(?:en (?:forma de )?([lu])\b|([lu])[- ]shaped\b|"
+                       r"(?:que )?(?:da|dando|de) la vuelta(?: a la esquina)?|(?:alrededor de|rodeando) la esquina|"
+                       r"wrap(?:s|ping)?(?:[- ]?(?:a?round))?(?: the corner)?|(?:a?round) the corner)")
+        legs = []
+        while True:
+            more = c.find(r"(?:\b(?:y|and)\s+|^\s*|,\s*)(?:(?:al|el|a la|hacia el|the|to the|on the)\s+)?"
+                          r"(?:lado\s+|fachada\s+)?(norte|sur|este|oeste|north|south|east|west)\b(?:\s+sides?)?")
+            if not more or not slots.get("side"):
+                break
+            legs.append(SIDES[more.group(1)])
+            c.cut(more)
+        if shape or legs:
+            want = 2 if shape and "u" in (shape.group(1) or shape.group(2) or "") else max(1, len(legs))
+            order = ["south", "east", "north", "west"]
+            last = (legs or [slots.setdefault("side", "south")])[-1]
+            while len(legs) < want:  # the next facade counter-clockwise
+                last = order[(order.index(last) + 1) % 4]
+                if last == slots["side"] or last in legs:
+                    break
+                legs.append(last)
+            slots["wrap"] = legs
+        # raised above the garden: "elevada 60 cm", "a 0,5 m del suelo", "raised 50 cm"
+        high = c.take(r"\b(?:elevad[oa]|levantad[oa]|alzad[oa]|raised|sobreelevad[oa])"
+                      r"(?:\s+(?:a\s+|by\s+)?" + NUM + r"\s*(cm|m)\b)?"
+                      r"|\b(?:a\s+)?" + NUM + r"\s*(cm|m)\s+(?:del suelo|sobre el (?:jardin|suelo|terreno)|"
+                      r"de altura|above the (?:garden|ground)|high)\b")
+        if high:
+            value, unit = (high.group(1), high.group(2)) if high.group(1) else (high.group(3), high.group(4))
+            slots["height"] = RAISED if value is None else round(num(value) / (100.0 if unit == "cm" else 1.0), 3)
+        if c.take(r"\b(?:sin (?:escalones|peldanos|escalera)|without steps|no steps)\b"):
+            slots["steps"] = "none"
+        else:
+            stp = c.take(r"\b(?:con )?(?:escalones|peldanos|steps)(?: (?:hacia|bajando|down))?"
+                         r"(?:\s+(?:al|hacia el|to the|on the|facing)\s+(norte|sur|este|oeste|north|south|east|west))?\b")
+            if stp and stp.group(1):
+                slots["steps"] = SIDES[stp.group(1)]
         size = c.take(r"\b(?:de|of)?\s*" + NUM + r"\s*(?:m)?\s*(?:x|×|por|by)\s*" + NUM + r"\s*m?\b")
         if size:
             slots["width"], slots["depth"] = num(size.group(1)), num(size.group(2))

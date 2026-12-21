@@ -96,6 +96,8 @@ RULES: Dict[str, Tuple[str, str]] = {
     "terrace_detached": ("error", "less than terrace.TOUCH metres of a terrace's inner edge lean "
                                   "on an outside wall of its floor"),
     "terrace_no_door": ("warning", "no door of its floor opens onto a terrace or balcony"),
+    "terrace_no_steps": ("warning", "a deck higher than terrace.STEP_RISER above the garden has "
+                                    "no steps down (steps: none, or no room for them)"),
     # a site of several buildings (docs/MULTI_BUILDING.md; the overlap of two is a hard rule)
     "buildings_too_close": ("warning", "less than siteplan.MIN_GAP between the walls of two "
                                        "buildings"),
@@ -466,21 +468,26 @@ def _boxes_touch(a, b) -> bool:
 # ---------------------------------------------------------------------------------------------
 
 
+SIDE_ES = {"south": "sur", "north": "norte", "east": "este", "west": "oeste"}
+
+
 def terraces(house) -> List[Problem]:
     out = []
     for p in _terrace.placed(house):
         t = p.terrace
-        x0, y0, x1, y1 = p.rect
+        x0, y0, x1, y1 = p.legs[0].rect
         at = ((x0 + x1) / 2, (y0 + y1) / 2)
         name = ("balcony", "balcón") if t.level else ("terrace", "terraza")
-        touch = _terrace.touching(house, p)
-        need = min(_terrace.TOUCH, float(t.width))
+        # every leg leans on the house (a plain terrace: one leg, its width)
+        touch, need, side = min(((_terrace.leg_touching(house, p, g), min(_terrace.TOUCH, g.length), g.side)
+                                 for g in p.legs), key=lambda e: e[0] - e[1])
+        where = (" (its %s leg)" % side, " (su tramo %s)" % SIDE_ES.get(side, side)) if len(p.legs) > 1 else ("", "")
         if touch < need - 1e-6:
             out.append(_p("terrace_detached",
-                          "%s %s leans on %s m of outside wall (at least %s m): move it (position) "
-                          "or remove it" % (name[0], t.id, _g(touch), _g(need)),
-                          "la %s %s se apoya en %s m de pared exterior (al menos %s m): muévela "
-                          "(position) o quítala" % (name[1], t.id, _g(touch), _g(need)),
+                          "%s %s leans on %s m of outside wall%s (at least %s m): move it (position) "
+                          "or remove it" % (name[0], t.id, _g(touch), where[0], _g(need)),
+                          "la %s %s se apoya en %s m de pared exterior%s (al menos %s m): muévela "
+                          "(position) o quítala" % (name[1], t.id, _g(touch), where[1], _g(need)),
                           level=int(t.level), value=touch, limit=need, at=at))
         elif not _terrace.doors_onto(house, p):
             out.append(_p("terrace_no_door",
@@ -489,6 +496,14 @@ def terraces(house) -> List[Problem]:
                           "ninguna puerta da a la %s %s: añade una (add_door en la pared de "
                           "detrás)" % (name[1], t.id),
                           level=int(t.level), at=at))
+        n = _terrace.risers(p.top)
+        if not t.level and n >= 2 and p.steps is None:
+            out.append(_p("terrace_no_steps",
+                          "terrace %s is %s m above the garden with no steps down: set steps (auto or "
+                          "a side) or lower it (height)" % (t.id, _g(p.top)),
+                          "la terraza %s está a %s m sobre el jardín sin escalones: pon escalones "
+                          "(steps: auto o un lado) o bájala (height)" % (t.id, _g(p.top)),
+                          level=0, value=p.top, limit=_terrace.STEP_RISER, at=at))
     return out
 
 

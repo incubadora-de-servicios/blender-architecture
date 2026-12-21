@@ -34,6 +34,9 @@ def build_terraces(house, coll: Optional["bpy.types.Collection"] = None) -> List
         obj["aig_level"] = int(t.level)
         obj["aig_cover"] = t.cover
         obj["aig_railing"] = bool(t.has_railing)
+        obj["aig_sides"] = ",".join(t.sides)  # more than one: it turns the corner (mitred)
+        obj["aig_steps"] = (p.steps.risers - 1) if p.steps is not None else 0
+        obj["aig_top"] = float(p.top)
         obj["aig_style"] = style
         out.append(obj)
     return out

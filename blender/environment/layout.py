@@ -235,6 +235,11 @@ class Layout:
         bend = rng.uniform(-0.6, 0.6)
         phase = rng.uniform(0.0, 2 * math.pi)
         x, y = x + ox * 0.2, y + oy * 0.2
+        from ..model import terrace as _terrace  # a deck in front of the door: the path starts past it
+        for p in _terrace.placed(self.house):
+            x0, y0, x1, y1 = p.rect
+            if int(p.terrace.level) == 0 and x0 - 0.3 <= x <= x1 + 0.3 and y0 - 0.3 <= y <= y1 + 0.3:
+                x, y = x + ox * float(p.terrace.depth), y + oy * float(p.terrace.depth)
         points = [(x, y)]
         for step in range(1, 400):
             # straight out of the door, then a slow S

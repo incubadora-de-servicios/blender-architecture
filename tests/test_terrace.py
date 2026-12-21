@@ -140,3 +140,13 @@ def test_pieces_in_every_style_and_a_covered_porch():
     assert len(zs) == 2 and zs[1] - zs[0] == pytest.approx(2.5 * 0.1763, abs=0.01)  # a 10 degree lean-to
     top = max(z for _, b, t in porch for _, _, z in t)
     assert top < h.base_z(0) + h.floor(0).height  # under the eaves
+
+
+def test_the_garden_path_starts_past_a_deck_in_front_of_the_door():
+    from blender.environment.layout import Layout
+    h = cottage()
+    before = Layout(h).path[0]
+    edits.add_terrace(h, side="south", position=0.3)  # in front of the salon's entrance
+    (p,) = terrace.placed(h)
+    start = Layout(h).path[0]
+    assert start[1] < p.rect[1] and start[1] == pytest.approx(before[1] - p.terrace.depth)

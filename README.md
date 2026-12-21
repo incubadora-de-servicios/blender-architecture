@@ -2249,6 +2249,8 @@ reparte varias).
 
 ## Terrazas y balcones (§29)
 
+![una terraza al sur con la herramienta Terraza y otra al este con pérgola desde la caja de órdenes](docs/preview_terraces.png)
+
 Una **terraza** (`blender/model/terrace.py`) es una plataforma fuera de una fachada de una
 planta: en la baja, una tarima a ras del suelo de la casa (sin escalón en la puerta); en una de arriba, un
 **balcón** (losa de 18 cm con barandilla). Se coloca por la fachada en la que se apoya (`side`:

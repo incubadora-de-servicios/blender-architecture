@@ -11,6 +11,7 @@
 import { allWalls, bounds, baseZ, floors, openings, outward, roof, span, totalHeight } from "./model.js";
 import { MATERIALS as FURNITURE, worldBoxes } from "./furniture.js";
 import * as S from "./stairs.js";
+import * as T from "./terrace.js";
 
 export const MATERIALS = ["plaster", "stone", "trim", "timber", "floor", "roof", "ridge", "glass", "frame", "door",
                           "plinth", "ground", "pad", "path", "pathstone", "ghost",
@@ -285,6 +286,15 @@ export function buildHouse(house, env = null, options = {}) {
     const lv = pl.stair.from_level;
     if (above(lv)) continue;
     for (const [m, bottom, topP] of S.worldPieces(pl, L.style)) {
+      const n = bottom.length;
+      P.solid(ghost(lv) ? "ghost" : "f_" + m, [bottom, topP, ...bottom.map((_, i) => [bottom[i], bottom[(i + 1) % n], topP[(i + 1) % n], topP[i]])]);
+    }
+  }
+  // the terraces and balconies (terrace.js, in the style of the house)
+  for (const pl of T.placed(house)) {
+    const lv = pl.terrace.level || 0;
+    if (above(lv)) continue;
+    for (const [m, bottom, topP] of T.pieces(house, pl, L.style)) {
       const n = bottom.length;
       P.solid(ghost(lv) ? "ghost" : "f_" + m, [bottom, topP, ...bottom.map((_, i) => [bottom[i], bottom[(i + 1) % n], topP[(i + 1) % n], topP[i]])]);
     }

@@ -28,6 +28,7 @@ import * as M from "./model.js";
 import { CUT, boxEdges, buildHouse } from "./mesh.js";
 import * as F from "./furniture.js";
 import * as S from "./stairs.js";
+import * as T from "./terrace.js";
 import { NATURE, materials, restyle, sky } from "./textures.js";
 import * as SITE from "./site.js";
 import { proxy } from "./village.js";
@@ -937,6 +938,16 @@ export class Builder {
       const r3 = (v) => Math.round(v * 1000) / 1000;
       const command = t ? { action: "remove_tree", x: r3(sx), y: r3(sy), reach: 0.5 } : { action: "add_tree", x: r3(sx), y: r3(sy) };
       await this.commit([command], { what: near !== null ? "tree removed" : "tree" });
+      return;
+    }
+    if (tool === "terrace") {
+      // a click on an outside wall: a terrace on that facade (upstairs: a balcony), centred there,
+      // with a door onto it (add_terrace door: true)
+      if (hit.kind !== "wall" || !hit.wall.exterior) { this.say({ error: "click an outside wall", local: true }); return; }
+      const floor = this.house.floors.find((f) => f.level === hit.wall.level);
+      const res = T.addTerrace(this.house, hit.wall, hit.u, M.outward(hit.wall, floor));
+      if (res.problem) { this.say({ error: res.problem, local: true }); return; }
+      await this.commit([res.command], { what: "terrace" });
       return;
     }
     if (tool === "window" || tool === "door") {

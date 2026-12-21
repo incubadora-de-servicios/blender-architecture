@@ -84,6 +84,7 @@ export const CUES = {
 // The cue of each command the view (or the command box) sends to the server.
 export const ACTION_CUES = {
   create_room: "commit", create_wall: "commit", modify_wall: "commit", move_room: "commit", scale_room: "commit",
+  add_terrace: "stair", remove_terrace: "delete",
   delete_room: "delete", add_window: "window", add_door: "door", remove_window: "delete", remove_door: "delete",
   add_furniture: "furniture", move_furniture: "furniture", auto_furnish: "furniture", set_room_kind: "furniture",
   remove_furniture: "delete", add_stair: "stair", set_stair_type: "stair", move_stair: "furniture", remove_stair: "delete",

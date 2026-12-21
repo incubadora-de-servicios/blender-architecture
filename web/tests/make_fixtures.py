@@ -283,6 +283,41 @@ def build_site():
     return out
 
 
+#: The terraces of web/tests/terrace.test.mjs: every side, cover and railing, a balcony upstairs,
+#: an L-shaped plan, every style; where each one is and a digest of its solids.
+TERRACES = os.path.join(HERE, "fixtures", "terraces.json")
+
+
+def terrace_houses():
+    from blender.model import terrace
+    out = {}
+    h = House.simple(width=10, depth=8, floors=2)
+    for side, cover, rail in (("south", "none", None), ("east", "pergola", True), ("north", "roof", None),
+                              ("west", "none", False)):
+        edits.add_terrace(h, side=side, cover=cover, railing=rail, width=3.5, depth=2.0, position=0.4)
+    edits.add_terrace(h, side="south", level=1, cover="roof", position=0.8)
+    out["two_floors"] = h
+    el = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    edits.create_room(el, name="ala", x=0, y=10, width=5, depth=4)
+    edits.add_terrace(el, room="ala", side="north", depth=3.0, cover="pergola")
+    out["l_plan"] = el
+    return out
+
+
+def build_terraces():
+    from blender.model import terrace
+    data = {"houses": {}}
+    for name, h in terrace_houses().items():
+        entry = {"house": h.to_dict(), "placed": [], "pieces": {}}
+        for p in terrace.placed(h):
+            entry["placed"].append({"id": p.terrace.id, "rect": list(p.rect), "axis": p.axis, "line": p.line,
+                                    "top": p.top, "span": list(p.span)})
+            for style in ("cottage", "medieval", "modern", "fantasy", "scandinavian"):
+                entry["pieces"]["%s_%s" % (p.terrace.id, style)] = digest(terrace.pieces(h, p, style))
+        data["houses"][name] = entry
+    return data
+
+
 def main():
     with open(FIXTURE, "w", encoding="utf-8") as handle:
         json.dump(build(), handle, indent=1, sort_keys=True)
@@ -295,6 +330,9 @@ def main():
         handle.write("\n")
     with open(SITE, "w", encoding="utf-8") as handle:
         json.dump(build_site(), handle, indent=None, sort_keys=True, separators=(",", ":"))
+        handle.write("\n")
+    with open(TERRACES, "w", encoding="utf-8") as handle:
+        json.dump(build_terraces(), handle, indent=None, sort_keys=True, separators=(",", ":"))
         handle.write("\n")
 
 

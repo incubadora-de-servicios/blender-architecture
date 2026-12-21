@@ -1138,6 +1138,10 @@ La experiencia final debería parecerse conceptualmente a:
                     🏡 WORLD
 ```
 
+Hecho (diciembre de 2026) el ejemplo: "Añade una terraza orientada al sur" (en la caja de
+órdenes de la web, por MCP o con la herramienta **Terraza** de la vista 3D) pone una terraza en
+la fachada sur con una puerta que da a ella; ver [Terrazas y balcones](#terrazas-y-balcones-29).
+
 El usuario no debería tener que pensar en vértices, topology, modifiers o nodes.
 
 Debería pensar:
@@ -1833,6 +1837,8 @@ renderizan la casa cambiada y devuelven el PNG.
 | `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (un rectángulo si lo forman, si no un polígono: p. ej. una L) |
 | `add_window`, `add_door` | `wall` o `room`, `position`, `width`, `height` (`sill`); ventanas: `size` (`small`, `medium`, `large`) y `count` | sin pared, en el tramo libre más largo de una pared exterior (de `room` si se da; la puerta, en la planta baja, o de esa habitación: al exterior si puede, si no a una vecina) |
 | `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
+| `add_terrace` | `side`, `level`, `room`, `width`, `depth`, `position`, `railing`, `cover`, `door`, `id` | una terraza fuera de una fachada (en una planta de arriba, un balcón); ver [Terrazas y balcones](#terrazas-y-balcones-29) |
+| `remove_terrace` | `id` o `side` (`level`) | quita una terraza (sin nada: la última) |
 | `create_roof`, `modify_roof` | `type` (`gable`, `hip`, `flat`), `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado: a dos aguas (uno por ala), a cuatro aguas o plano, sobre cualquier planta |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
 | `add_tree` | `count`, `x`, `y`, `kind` | más árboles en el jardín (máx. 60); con `x`, `y` uno justo ahí (`terrain.trees`), sin ellos donde los pone la semilla |
@@ -2161,6 +2167,7 @@ herramienta que cambia la casa trae `history` (cuántos pasos hay de cada uno).
 | `mueve la cocina 1 m al norte`, `quita las ventanas del salón` | `move_room {dy: 1}` / `remove_window {count: todas}` |
 | `Crea una casa de 12 × 10 metros con dos habitaciones, salón, cocina, tejado a dos aguas y tres ventanas` (§27) | `create_house {width: 12, depth: 10, layout: [bedroom, bedroom, living, kitchen], windows: 3}` |
 | `Haz el salón un 20% más grande y mueve la cocina al lado este` (§27) | `scale_room {factor: 1.2}` + `move_room {side: east}` (un lote, un paso de deshacer) |
+| `Añade una terraza orientada al sur` (§29), `añade un balcón al norte` | `add_terrace {side: south, door: true}` / `{side: north, level: 1}` |
 | `terreno 60, relieve 1.5, sin hierba, 20 rocas` | `create_terrain` + `add_vegetation` |
 
 La frase se corta en cláusulas (comas, `y`, `and`, `luego`, `then`…); un verbo (`añade`,
@@ -2237,6 +2244,43 @@ cocina). Sin fila (una habitación que ocupa todo el ancho), dice que se mueva c
 
 Todavía no: el programa en una casa de varias plantas (`layout` pide una planta; `bedrooms`
 reparte varias).
+
+---
+
+## Terrazas y balcones (§29)
+
+Una **terraza** (`blender/model/terrace.py`) es una plataforma fuera de una fachada de una
+planta: en la baja, una tarima a ras del suelo de la casa (sin escalón en la puerta); en una de arriba, un
+**balcón** (losa de 18 cm con barandilla). Se coloca por la fachada en la que se apoya (`side`:
+la línea más exterior de su planta por ese lado), dónde a lo largo de ella (`position` 0..1, su
+centro, como una puerta en su pared), su ancho (`width`, a lo largo) y su fondo (`depth`, hacia
+fuera), así que sigue a la casa cuando las habitaciones se mueven o la casa cambia de tamaño (y
+desaparece con su planta). Opcional: `railing` (por defecto en los balcones, no en las tarimas;
+0,9 m, 1,1 m por encima de 6 m como el CTE DB-SUA) y `cover`: `pergola` (pilares, viga y
+cabios) o `roof` (pilares y un tejadillo a un agua de 10°: un porche cubierto).
+
+* **Herramienta** `add_terrace` (`side`, `level`, `room`: delante de esa habitación, `width`,
+  `depth`, `position`, `railing`, `cover`, `door`): con `door`, una puerta desde la habitación de
+  detrás si no hay ninguna: en el tramo libre de pared más cercano a su centro, o la ventana que
+  tiene delante pasa a ser puerta (balconera). `remove_terrace` (`id`, o `side`).
+* **Frases**: `Añade una terraza orientada al sur`, `añade una terraza al este con pérgola de 4
+  x 3`, `pon una terraza en la cocina`, `añade un balcón al norte` (con varias plantas, en la
+  primera de arriba), `añade un porche cubierto al oeste`, `add a south-facing terrace`, `quita
+  la terraza del este`. Las frases ponen la puerta (salvo `sin puerta`). Un `porche` a secas
+  sigue siendo una habitación (`kind: porch`), como antes.
+* **Reglas**: `terrace_detached` (error: menos de 1 m de su borde interior apoyado en una pared
+  exterior, p. ej. delante de un entrante de una planta en L) y `terrace_no_door` (aviso). Una
+  puerta de una planta de arriba que da a un balcón ya no es `door_to_void`. Dos terrazas de una
+  planta no pueden solaparse (regla dura).
+* **Blender**: un objeto por terraza (`aig_type` `terrace`), sólidos en los materiales del
+  estilo, como las escaleras: tarima de madera (cottage, fantasía, escandinavo), losa de piedra
+  (medieval) o porcelánico blanco con barandilla de vidrio y acero (moderno). Aparece en la
+  animación con el suelo de su planta.
+* **La vista 3D**: `web/builder/terrace.js` es una copia de `terrace.py` (los mismos números:
+  `web/tests/fixtures/terraces.json`); botón **Terraza**: clic en una pared exterior → una terraza
+  en esa fachada, centrada ahí, con su puerta (en una planta de arriba, un balcón).
+* **Física**: los estudios (energía, luz natural, acústica, condensaciones) no las tienen en
+  cuenta todavía: la pérgola o el tejadillo no sombrean las ventanas en los cálculos.
 
 ---
 
@@ -2498,6 +2542,8 @@ Fase 12 (§21). Dos capas (`blender/model/rules.py`, Python puro):
 | `window_interior` | nota | una ventana en una pared interior |
 | `stair_blocked` | aviso | un mueble colocado a mano encima de una escalera, su espacio libre o su hueco de arriba |
 | `overhang` | aviso | parte de una habitación de arriba sin planta debajo (un voladizo necesita estructura) |
+| `terrace_detached` | error | menos de 1 m del borde interior de una terraza apoyado en una pared exterior de su planta (una fachada con entrante) |
+| `terrace_no_door` | aviso | ninguna puerta de su planta da a la terraza o al balcón |
 
 Cada problema trae `code`, `severity` (`error`, `warning`, `info`), `message` (inglés), `es`, y
 dónde: `level`, `room`, `wall`, `opening` (`kind` e índice en `doors`/`windows` de su planta),

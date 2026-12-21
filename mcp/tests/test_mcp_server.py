@@ -92,7 +92,7 @@ def test_initialize_and_list_tools(session):
                      "undo", "redo", "execute_commands", "interpret", "create_room", "delete_room", "resize_room", "move_room",
                      "scale_room",
                      "create_wall", "modify_wall", "delete_wall", "add_window", "remove_window",
-                     "add_door", "remove_door", "create_roof", "modify_roof", "create_terrain",
+                     "add_door", "remove_door", "add_terrace", "remove_terrace", "create_roof", "modify_roof", "create_terrain",
                      "add_tree", "remove_tree", "move_tree", "add_vegetation", "add_path", "set_assembly", "set_insulation",
                      "set_structure", "set_vapour_barrier", "set_windows", "set_site",
                      "set_room_kind", "auto_furnish", "clear_furniture", "add_furniture", "move_furniture",
@@ -258,6 +258,28 @@ def test_the_mvp_sentences_one_undo_step_each(session):
     direct = call(session, "create_house", width=12, depth=10, layout=["bedroom", "bedroom", "living", "kitchen"],
                   windows=3)
     assert not direct["isError"] and len(direct["structuredContent"]["house"]["floors"][0]["windows"]) == 3
+
+
+def test_terrace_tools(session):
+    """README 29: add_terrace / remove_terrace, the terraces in the answer, their rules."""
+    call(session, "create_house", example="cottage")
+    made = call(session, "add_terrace", side="south", cover="pergola", door=True)
+    assert not made["isError"], made["content"][0]["text"]
+    data = made["structuredContent"]
+    (t,) = data["terraces"]
+    assert t["id"] == "terrace" and t["cover"] == "pergola" and t["rect"] == [4.0, -2.5, 8.0, 0.0]
+    assert t["doors"] and t["touching"] == 4.0
+    assert data["house"]["terraces"] == [{"id": "terrace", "side": "south", "level": 0, "width": 4.0,
+                                          "depth": 2.5, "position": 0.5, "cover": "pergola"}]
+    codes = {p["code"] for p in call(session, "check_house")["structuredContent"]["problems"]}
+    assert not {"terrace_detached", "terrace_no_door"} & codes
+    said = call(session, "interpret", text="Añade una terraza orientada al sur")["structuredContent"]
+    assert said["commands"] == [{"action": "add_terrace", "side": "south", "door": True}]
+    bad = call(session, "add_terrace", side="south")  # overlaps the first
+    assert bad["isError"] and "overlap" in bad["content"][0]["text"]
+    gone = call(session, "remove_terrace", id="terrace")["structuredContent"]
+    assert "terraces" not in gone and "terraces" not in gone["house"]
+    assert call(session, "undo")["structuredContent"]["house"]["terraces"][0]["id"] == "terrace"
 
 
 def test_structured_content_matches_the_output_schema(session):

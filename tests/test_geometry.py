@@ -1123,3 +1123,33 @@ def test_mvp_programme_house_builds_its_rooms_doors_and_three_windows():
     assert len(objects_of_type("window_glass")) == 3
     lo, hi = world_bounds(max(objects_of_type("wall"), key=lambda o: world_bounds(o)[1].y))
     assert hi.y >= 11.0  # the house is deeper now (the living room grew north)
+
+
+# ---------------------------------------------------------------------------
+# terraces and balconies (blender/model/terrace.py, README section 29)
+# ---------------------------------------------------------------------------
+
+
+def test_terraces_build_one_object_each_in_their_place():
+    from blender.model import edits, terrace
+
+    reset_scene()
+    house = House.simple(width=10, depth=8, floors=2)
+    edits.add_terrace(house, side="south", cover="pergola", door=True)
+    edits.add_terrace(house, side="north", level=1, door=True)
+    house.style = "modern"
+    created = generator.generate_house(house, environment=False)
+    objs = objects_of_type("terrace")
+    assert len(objs) == 2 and created["terraces"] == objs
+    by_id = {o["aig_id"]: o for o in objs}
+    for p in terrace.placed(house):
+        lo, hi = world_bounds(by_id[p.terrace.id])
+        x0, y0, x1, y1 = p.rect
+        approx(lo.x, x0 - 0.03, tol=0.06)
+        approx(hi.x, x1 + 0.03, tol=0.06)
+        assert lo.y <= y0 + 0.05 and hi.y >= y1 - 0.05
+    balcony = by_id["terrace_2"]
+    assert balcony["aig_railing"] and world_bounds(balcony)[1].z >= house.base_z(1) + 0.85
+    names = {s.material.name for s in balcony.material_slots if s.material}
+    assert any("GLASS" in n.upper() for n in names)  # the modern railing is glass
+    assert len(objects_of_type("door_leaf")) == sum(len(f.doors) for f in house.floors)

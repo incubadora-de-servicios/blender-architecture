@@ -8,7 +8,7 @@ input schema of the tool (``COMMAND_SCHEMAS``), not a second list.
 
 from blender.interior import catalogue
 from blender.interior import edits as interior_edits
-from blender.model import construction, edits, program, rules, siteplan, stairs
+from blender.model import construction, edits, program, rules, siteplan, stairs, terrace
 from blender.physics import materials
 
 from .render import ANIMATION, QUALITY
@@ -77,6 +77,10 @@ HOUSE_OUT = {"type": "object", "properties": {
                               "room, levels, the room of the floor above their opening is in, "
                               "their rules (risers, riser, going, 2R+T...), footprint, free "
                               "space and opening (world x, y) and its area."},
+    "terraces": {"type": "array", "items": {"type": "object"},
+                 "description": "The terraces where they are (blender/model/terrace.py): the "
+                                "model, rect [x0, y0, x1, y1], the top of the deck, railing, how "
+                                "many metres lean on a wall (touching) and the doors onto it."},
     "render": {"type": "object", "description": "With render: quality, seconds and files."},
     "warnings": {"type": "array", "items": {"type": "object"},
                  "description": "After a change: the problems of the soft rules (check_house) it "
@@ -416,6 +420,32 @@ MODEL_TOOLS = [
           "The door of the wall nearest to position, or the last one of a room (default: the "
           "last door of the house).",
           {"wall": WALL, "room": ROOM, "level": LEVEL, "position": POSITION}),
+    # terraces and balconies (blender/model/terrace.py)
+    _tool("add_terrace", "Add a terrace",
+          "A terrace outside a facade of a floor (side, default south), or in front of a room "
+          "(its facade and centre); on an upper level a balcony (a slab with a railing). It leans "
+          "on the outermost line of its floor on that side, centred at position (0..1 along the "
+          "facade, like a door on a wall), width along the facade, depth out from it. railing "
+          "(default: on a balcony), cover none / pergola / roof (a covered porch). door: a door "
+          "from the room behind onto it when there is none. It follows the house when rooms move. "
+          "Rules: it must lean on an outside wall (terrace_detached), a door should open onto it "
+          "(terrace_no_door).",
+          {"side": {"type": "string", "enum": list(terrace.SIDES)}, "level": LEVEL,
+           "room": dict(ROOM, description="The room it is in front of (its facade, its centre)."),
+           "width": dict(NUMBER, description="Along the facade, %g to %g m (default %g; a balcony %g)."
+                         % (terrace.WIDTH + (terrace.DECK[0], terrace.BALCONY[0]))),
+           "depth": dict(NUMBER, description="Out from the facade, %g to %g m (default %g; a balcony %g)."
+                         % (terrace.DEPTH + (terrace.DECK[1], terrace.BALCONY[1]))),
+           "position": dict(POSITION, description="Its centre along the facade, 0 (west / south end) to 1."),
+           "railing": {"type": "boolean"},
+           "cover": {"type": "string", "enum": list(terrace.COVERS), "default": "none"},
+           "door": {"type": "boolean", "default": False},
+           "id": {"type": "string", "description": "Its id (default terrace, terrace_2...)."}}),
+    _tool("remove_terrace", "Remove a terrace",
+          "Take a terrace or balcony away: by id, or the one on a side (and level); without "
+          "either, the last one.",
+          {"id": {"type": "string"}, "side": {"type": "string", "enum": list(terrace.SIDES)},
+           "level": LEVEL}),
     # roof
     _tool("create_roof", "Create the roof",
           "A new roof over the whole house, with the default values for what is not given: gable "

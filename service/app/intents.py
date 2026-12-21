@@ -170,6 +170,8 @@ CLEAR_FURNITURE = re.compile(r"\b(vacia\w*|desamuebla\w*|sin muebles|no furnitur
 KIND_IS = re.compile(r"\b(?:es|sera|is|will be|en|into|como|as)\s+(?:un|una|a|an|el|la|the|mi|my)?\s*(%s)\b"
                      % "|".join("(?P<k_%s>%s)" % (k, w) for k, w in furniture_catalogue.KIND_WORDS.items()))
 PIECES = [(t, re.compile(r"\b(?:%s)\b" % spec.words)) for t, spec in furniture_catalogue.TYPES.items()]
+TERRACE = (r"\b(terrazas?|terraces?|balcon(?:es)?|balcony|balconies|decks?|tarimas?|pergolas?|"
+           r"porche cubierto|porche abierto|covered porch|open porch|verandas?|galerias?)\b")
 STAIR = re.compile(r"\b(escaleras?|stairs?|staircases?|stairways?|stair case)\b")
 #: The types of stair by their words (in a stair clause), the most specific first.
 STAIR_TYPES = [("spiral", r"\b(?:de caracol|caracol|helicoidal|spiral|circular|winding)\b"),
@@ -620,6 +622,7 @@ class RuleParser(Parser):
             if m:
                 out[-1].slots["style"] = "cottage"
 
+        self.terraces(c, verb, h, u, add)
         self.construction(c, verb, h, add)
         self.stairs(c, verb, h, u, add)
         self.interior(c, verb, h, u, add)
@@ -635,6 +638,60 @@ class RuleParser(Parser):
             else:
                 add("modify_house", **ops)
         return out
+
+    # terraces and balconies (blender/model/terrace.py) ---------------------------------------
+
+    def terraces(self, c, verb, h, u, add):
+        """"añade una terraza al sur", "terraza orientada al sur", "a balcony for the bedroom",
+        "una terraza con pérgola", "quita la terraza". (A plain "porche" is still a room.)"""
+        m = c.find(TERRACE)
+        if not m:
+            return
+        noun = m.group(1)
+        side = c.find(r"(?:\borientad[oa]s?\s+(?:al|hacia el|a)?\s*|\bfacing\s+(?:the\s+)?|"
+                      r"\b(?:al|en el|hacia el|del|de la|a la|to the|on the|at the|of the)\s+(?:lado\s+|fachada\s+)?)"
+                      r"(norte|sur|este|oeste|north|south|east|west)\b(?:\s+side)?"
+                      r"|\b(north|south|east|west)[- ]facing\b")
+        if verb == "remove":
+            slots = {}
+            if side:
+                slots["side"] = SIDES[side.group(1) or side.group(2)]
+                c.cut(side)
+            c.cut(m)
+            add("remove_terrace", **slots)
+            return
+        if verb not in ("add", "house") and not side and not re.search(r"\b(con|with)\b", c.low):
+            return
+        slots = {}
+        c.cut(m)
+        if side:
+            slots["side"] = SIDES[side.group(1) or side.group(2)]
+            c.cut(side)
+        size = c.take(r"\b(?:de|of)?\s*" + NUM + r"\s*(?:m)?\s*(?:x|×|por|by)\s*" + NUM + r"\s*m?\b")
+        if size:
+            slots["width"], slots["depth"] = num(size.group(1)), num(size.group(2))
+        if re.search(r"pergola", noun) or c.take(r"\b(?:con|with)\s+(?:una\s+|a\s+)?pergolas?\b"):
+            slots["cover"] = "pergola"
+        elif re.search(r"cubiert|covered|veranda|galeria", noun) or c.take(
+                r"\b(?:cubiert[oa]|covered|con (?:un |una )?(?:tejado|techo|cubierta)|with a roof|roofed)\b"):
+            slots["cover"] = "roof"
+        if c.take(r"\b(?:sin barandilla|without (?:a )?railing|no railing)\b"):
+            slots["railing"] = False
+        elif c.take(r"\b(?:con barandilla|with (?:a )?railing)\b"):
+            slots["railing"] = True
+        if c.take(r"\b(?:sin puerta|without (?:a )?door|no door)\b"):
+            slots["door"] = False
+        level = self.level(c)
+        if level is None and (re.search(r"balcon|balcony|balconies", noun) or c.take(r"\b(?:arriba|upstairs)\b")) \
+                and len(h.floors) > 1:
+            level = 1  # a balcony: the first floor up (a one-floor house: a terrace)
+        if level is not None:
+            slots["level"] = level
+        room = self.find_ref(c, h, u)
+        if room is not None:
+            slots["room"] = room
+        slots.setdefault("door", True)
+        add("add_terrace", **slots)
 
     # construction and site (blender/model/construction.py) ------------------------------------
 
@@ -1269,6 +1326,16 @@ class RuleParser(Parser):
                 stair = h.stairs[-1] if len(h.stairs) == 1 else None
                 if stair is not None:
                     command["rotation"] = furniture_catalogue.rotation(stair.rotation + int(turn))
+            return [command]
+        if n in ("add_terrace", "remove_terrace"):
+            command = {"action": n}
+            if "room" in s:
+                name, level = self.pick(s.pop("room"), h, u, c)
+                command["room"] = name
+                s.pop("level", None)
+                if level is not None:
+                    command["level"] = level
+            command.update(s)
             return [command]
         if n in ("auto_furnish", "clear_furniture", "set_room_kind", "add_furniture",
                  "remove_furniture", "move_furniture"):

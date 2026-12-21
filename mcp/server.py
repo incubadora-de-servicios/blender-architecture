@@ -49,7 +49,7 @@ from app import commands, intents, tools  # noqa: E402
 from blender import live  # noqa: E402
 from blender.environment import layout  # noqa: E402  (pure Python: where the path and trees are)
 from blender.interior import layout as interior  # noqa: E402  (pure Python: where the furniture is)
-from blender.model import roofs, rules, stairs  # noqa: E402  (pure Python: the roof of any plan, the rules, the stairs)
+from blender.model import roofs, rules, stairs, terrace  # noqa: E402  (pure Python: the roof of any plan, the rules, the stairs, the terraces)
 from blender.model import House, construction, edits, siteplan  # noqa: E402
 from blender.model.siteplan import SitePlan  # noqa: E402  (a site of many buildings)
 from blender.environment.site_layout import SiteLayout  # noqa: E402
@@ -452,6 +452,8 @@ class HouseSession:
                 "interior": interior.furnish(house).to_dict()}
         if house.stairs:
             data["stairs"] = [p.to_dict() for p in stairs.placed(house)]
+        if house.terraces:
+            data["terraces"] = [terrace.to_dict(house, p) for p in terrace.placed(house)]
         if not self.plan.single:  # a site of several buildings: which one, and the others
             data["building"] = self.plan.building(building).id
             data["site"] = self.plan.list()

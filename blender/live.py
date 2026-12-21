@@ -364,7 +364,7 @@ def scene_counts(scene) -> Dict[str, object]:
     kinds = [obj.get("aig_type") for obj in scene.objects if obj.get("aig_type")]
     styles = {str(obj.get("aig_style")) for obj in scene.objects if obj.get("aig_type") == "furniture"}
     return {"windows": kinds.count("window_glass"), "doors": kinds.count("door_leaf"),
-            "furniture": kinds.count("furniture"), "stairs": kinds.count("stair"),
+            "furniture": kinds.count("furniture"), "stairs": kinds.count("stair"), "terraces": kinds.count("terrace"),
             "stair_types": sorted(str(obj.get("aig_stair")) for obj in scene.objects
                                   if obj.get("aig_type") == "stair"),
             "furniture_style": (styles.pop() if len(styles) == 1 else "mixed") if styles else None,

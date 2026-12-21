@@ -169,6 +169,14 @@ def generate_house(
         tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
         created["stairs"].append(obj)
 
+    # the terraces and balconies (blender/model/terrace.py): with the floor they stand at
+    from . import terrace as terrace_mod
+
+    created["terraces"] = []
+    for obj in terrace_mod.build_terraces(house):
+        tag([obj], timeline.floor_target(int(obj["aig_level"])), int(obj["aig_level"]))
+        created["terraces"].append(obj)
+
     if environment:
         created["environment"].extend(build_environment(house, scene))
 

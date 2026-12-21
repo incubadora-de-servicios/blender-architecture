@@ -34,6 +34,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import geom2d as _geom
 from . import stairs as _stairs
+from . import terrace as _terrace
 from ..interior import catalogue as _catalogue
 
 SEVERITIES = ("error", "warning", "info")
@@ -92,6 +93,9 @@ RULES: Dict[str, Tuple[str, str]] = {
     "stair_blocked": ("warning", "furniture placed by hand stands on a stair, its free space "
                                  "or its opening upstairs"),
     "overhang": ("warning", "part of an upper room has no floor below it (a cantilever)"),
+    "terrace_detached": ("error", "less than terrace.TOUCH metres of a terrace's inner edge lean "
+                                  "on an outside wall of its floor"),
+    "terrace_no_door": ("warning", "no door of its floor opens onto a terrace or balcony"),
     # a site of several buildings (docs/MULTI_BUILDING.md; the overlap of two is a hard rule)
     "buildings_too_close": ("warning", "less than siteplan.MIN_GAP between the walls of two "
                                        "buildings"),
@@ -252,6 +256,9 @@ def _point_on(wall, u: float) -> Tuple[float, float]:
 def openings(house) -> List[Problem]:
     out = []
     lowest = min(f.level for f in house.floors)
+    onto: Dict[int, set] = {}  # the doors that open onto a balcony: not to the void
+    for p in _terrace.placed(house):
+        onto.setdefault(int(p.terrace.level), set()).update(_terrace.doors_onto(house, p))
     for f in house.floors:
         walls = f.wall_map(base_z=house.base_z(f.level))
         clear = float(f.wall_thickness) / 2 + JAMB
@@ -286,7 +293,7 @@ def openings(house) -> List[Problem]:
                                   "the door on %s is %s m high (at least %s m)" % (w.id, _g(op.height), _g(DOOR_MIN_HEIGHT)),
                                   "la puerta de %s mide %s m de alto (al menos %s m)" % (w.id, _g(op.height), _g(DOOR_MIN_HEIGHT)),
                                   value=float(op.height), limit=DOOR_MIN_HEIGHT, **where))
-                if w.exterior and f.level != lowest:
+                if w.exterior and f.level != lowest and i not in onto.get(f.level, ()):
                     out.append(_p("door_to_void",
                                   "the door on %s (floor %d) opens to the outside, %s m above the "
                                   "ground: there is no balcony" % (w.id, f.level, _g(house.base_z(f.level))),
@@ -459,7 +466,33 @@ def _boxes_touch(a, b) -> bool:
 # ---------------------------------------------------------------------------------------------
 
 
-CHECKS = (room_sizes, room_gaps, openings, access, stairs, surfaces)
+def terraces(house) -> List[Problem]:
+    out = []
+    for p in _terrace.placed(house):
+        t = p.terrace
+        x0, y0, x1, y1 = p.rect
+        at = ((x0 + x1) / 2, (y0 + y1) / 2)
+        name = ("balcony", "balcón") if t.level else ("terrace", "terraza")
+        touch = _terrace.touching(house, p)
+        need = min(_terrace.TOUCH, float(t.width))
+        if touch < need - 1e-6:
+            out.append(_p("terrace_detached",
+                          "%s %s leans on %s m of outside wall (at least %s m): move it (position) "
+                          "or remove it" % (name[0], t.id, _g(touch), _g(need)),
+                          "la %s %s se apoya en %s m de pared exterior (al menos %s m): muévela "
+                          "(position) o quítala" % (name[1], t.id, _g(touch), _g(need)),
+                          level=int(t.level), value=touch, limit=need, at=at))
+        elif not _terrace.doors_onto(house, p):
+            out.append(_p("terrace_no_door",
+                          "no door opens onto %s %s: add one (add_door on the wall behind it)"
+                          % (name[0], t.id),
+                          "ninguna puerta da a la %s %s: añade una (add_door en la pared de "
+                          "detrás)" % (name[1], t.id),
+                          level=int(t.level), at=at))
+    return out
+
+
+CHECKS = (room_sizes, room_gaps, openings, access, stairs, surfaces, terraces)
 
 
 def check(house) -> List[Problem]:

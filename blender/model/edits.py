@@ -1242,6 +1242,8 @@ def snap(h, grid=1000.0):
             r.x, r.y, r.width, r.depth = x0, y0, round(x1 - x0, 3), round(y1 - y0, 3)
     h.width = round(float(h.width) * grid) / grid
     h.depth = round(float(h.depth) * grid) / grid
+    levels = {f.level for f in h.floors}  # a terrace of a floor that is gone goes too
+    h.terraces = [t for t in h.terraces if int(t.level) in levels]
     construction.apply(h)  # new floors too: the walls are as thick as their assemblies
     interior_edits.fit(h)  # the furniture placed by hand stays inside its room
     stair_edits.fit(h)  # a stair whose room or floors are gone goes too
@@ -1356,6 +1358,8 @@ from ..interior.edits import (add_furniture, auto_furnish, clear_furniture,  # n
 
 # the layout of a programme of rooms (blender/model/program.py)
 from . import program  # noqa: E402
+# terraces and balconies (blender/model/terrace.py)
+from .terrace import add_terrace, remove_terrace  # noqa: E402,F401
 
 # the stairs (blender/model/stair_edits.py)
 from . import stair_edits  # noqa: E402

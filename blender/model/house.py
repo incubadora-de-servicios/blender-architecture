@@ -31,6 +31,8 @@ from . import construction as _construction
 from . import geom2d as _geom
 from . import stairs as _stairs
 from .stairs import Stair
+from . import terrace as _terrace
+from .terrace import Terrace
 from ..interior import catalogue as _catalogue
 from .construction import Construction, Site
 
@@ -1040,6 +1042,9 @@ class House:
     #: Stairs from a room of one floor up to the next (blender/model/stairs.py); the floor above
     #: gets an opening over each one. Only in the JSON when there are some.
     stairs: List[Stair] = field(default_factory=list)
+    #: Terraces and balconies outside a facade (blender/model/terrace.py). Only in the JSON
+    #: when there are some.
+    terraces: List[Terrace] = field(default_factory=list)
 
     # -- construction helpers ----------------------------------------------
     @classmethod
@@ -1223,6 +1228,7 @@ class House:
             raise
         except ValueError as error:
             raise ValidationError(str(error)) from None
+        _terrace.check(self)
 
     def is_valid(self) -> bool:
         try:
@@ -1277,6 +1283,8 @@ class House:
             data["site"] = self.site.to_dict()
         if self.stairs:
             data["stairs"] = [stair.to_dict() for stair in self.stairs]
+        if self.terraces:
+            data["terraces"] = [t.to_dict() for t in self.terraces]
         return data
 
     @classmethod
@@ -1314,6 +1322,7 @@ class House:
             built = Construction.from_dict(data["construction"]) if data.get("construction") else None
             site = Site.from_dict(data["site"]) if data.get("site") else None
             stairs = [Stair.from_dict(item) for item in data.get("stairs") or []]
+            terraces = [Terrace.from_dict(item) for item in data.get("terraces") or []]
         except (TypeError, ValueError) as error:
             raise ValidationError(str(error)) from None
         house = cls(
@@ -1332,6 +1341,7 @@ class House:
             site=site,
             furnished=bool(head.get("furnished", False)),
             stairs=stairs,
+            terraces=terraces,
         )
         if house.terrain.trees is not None:
             house.tree_count = len(house.terrain.trees)

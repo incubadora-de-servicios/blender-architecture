@@ -284,7 +284,8 @@ def build_site():
 
 
 #: The terraces of web/tests/terrace.test.mjs: every side, cover and railing, a balcony upstairs,
-#: an L-shaped plan, every style; where each one is and a digest of its solids.
+#: an L-shaped plan, terraces round the corners (L, U), raised decks and their steps, every style;
+#: where each one is (its legs, its steps) and a digest of its solids.
 TERRACES = os.path.join(HERE, "fixtures", "terraces.json")
 
 
@@ -301,6 +302,17 @@ def terrace_houses():
     edits.create_room(el, name="ala", x=0, y=10, width=5, depth=4)
     edits.add_terrace(el, room="ala", side="north", depth=3.0, cover="pergola")
     out["l_plan"] = el
+    # round the corners (an L and a U, mitred) and raised decks with their steps
+    co = House.simple(width=12, depth=9)
+    edits.add_terrace(co, side="south", wrap=["east"], height=0.6, cover="pergola", door=True)
+    edits.add_terrace(co, side="west", wrap=["north", {"side": "east", "width": 3.0}], cover="roof", depth=2.0)
+    out["corners"] = co
+    st = House.load(os.path.join(REPO, "examples", "cottage.json"))
+    edits.add_terrace(st, side="south", height=0.45, width=5.0, position=0.3)  # in front of the front door
+    edits.add_terrace(st, side="west", height=0.8, steps="north", depth=3.0, position=0.25)
+    edits.add_terrace(st, side="east", height=0.3, steps="none")
+    edits.add_terrace(st, side="north", wrap=["west"], height=0.35, width=3.0, depth=1.5)
+    out["steps"] = st
     return out
 
 
@@ -311,7 +323,10 @@ def build_terraces():
         entry = {"house": h.to_dict(), "placed": [], "pieces": {}}
         for p in terrace.placed(h):
             entry["placed"].append({"id": p.terrace.id, "rect": list(p.rect), "axis": p.axis, "line": p.line,
-                                    "top": p.top, "span": list(p.span)})
+                                    "top": p.top, "span": list(p.span),
+                                    "legs": [{"side": g.side, "rect": list(g.rect), "quad": [list(q) for q in g.quad]}
+                                             for g in p.legs],
+                                    "steps": p.steps.to_dict() if p.steps is not None else None})
             for style in ("cottage", "medieval", "modern", "fantasy", "scandinavian"):
                 entry["pieces"]["%s_%s" % (p.terrace.id, style)] = digest(terrace.pieces(h, p, style))
         data["houses"][name] = entry

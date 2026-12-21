@@ -1837,7 +1837,7 @@ renderizan la casa cambiada y devuelven el PNG.
 | `delete_wall` | `wall` | quita una pared interior: sus dos habitaciones se unen (un rectángulo si lo forman, si no un polígono: p. ej. una L) |
 | `add_window`, `add_door` | `wall` o `room`, `position`, `width`, `height` (`sill`); ventanas: `size` (`small`, `medium`, `large`) y `count` | sin pared, en el tramo libre más largo de una pared exterior (de `room` si se da; la puerta, en la planta baja, o de esa habitación: al exterior si puede, si no a una vecina) |
 | `remove_window`, `remove_door` | `wall` o `room`, `position`; ventanas: `count` | el hueco de esa pared más cercano a `position`; de esa habitación, el último; sin pared ni habitación, el último |
-| `add_terrace` | `side`, `level`, `room`, `width`, `depth`, `position`, `railing`, `cover`, `door`, `id` | una terraza fuera de una fachada (en una planta de arriba, un balcón); ver [Terrazas y balcones](#terrazas-y-balcones-29) |
+| `add_terrace` | `side`, `level`, `room`, `width`, `depth`, `position`, `railing`, `cover`, `door`, `id`, `wrap`, `height`, `steps` | una terraza fuera de una fachada (en una planta de arriba, un balcón), en L o en U por las esquinas, elevada con escalones al jardín; ver [Terrazas y balcones](#terrazas-y-balcones-29) |
 | `remove_terrace` | `id` o `side` (`level`) | quita una terraza (sin nada: la última) |
 | `create_roof`, `modify_roof` | `type` (`gable`, `hip`, `flat`), `pitch`, `overhang`, `thickness`, `ridge_axis` | tejado nuevo (valores por defecto para lo que falte) o cambiado: a dos aguas (uno por ala), a cuatro aguas o plano, sobre cualquier planta |
 | `create_terrain` | `size`, `resolution`, `relief`, `path`, `grass`, `rocks`, `garden` | terreno nuevo (§14) |
@@ -2168,6 +2168,7 @@ herramienta que cambia la casa trae `history` (cuántos pasos hay de cada uno).
 | `Crea una casa de 12 × 10 metros con dos habitaciones, salón, cocina, tejado a dos aguas y tres ventanas` (§27) | `create_house {width: 12, depth: 10, layout: [bedroom, bedroom, living, kitchen], windows: 3}` |
 | `Haz el salón un 20% más grande y mueve la cocina al lado este` (§27) | `scale_room {factor: 1.2}` + `move_room {side: east}` (un lote, un paso de deshacer) |
 | `Añade una terraza orientada al sur` (§29), `añade un balcón al norte` | `add_terrace {side: south, door: true}` / `{side: north, level: 1}` |
+| `Añade una terraza en L al sur y al este elevada 60 cm` (§29) | `add_terrace {side: south, wrap: [east], height: 0.6, door: true}` (con escalones al jardín) |
 | `terreno 60, relieve 1.5, sin hierba, 20 rocas` | `create_terrain` + `add_vegetation` |
 
 La frase se corta en cláusulas (comas, `y`, `and`, `luego`, `then`…); un verbo (`añade`,
@@ -2268,10 +2269,40 @@ cabios) o `roof` (pilares y un tejadillo a un agua de 10°: un porche cubierto).
 * **Frases**: `Añade una terraza orientada al sur`, `añade una terraza al este con pérgola de 4
   x 3`, `pon una terraza en la cocina`, `añade un balcón al norte` (con varias plantas, en la
   primera de arriba), `añade un porche cubierto al oeste`, `add a south-facing terrace`, `quita
-  la terraza del este`. Las frases ponen la puerta (salvo `sin puerta`). Un `porche` a secas
-  sigue siendo una habitación (`kind: porch`), como antes.
-* **Reglas**: `terrace_detached` (error: menos de 1 m de su borde interior apoyado en una pared
-  exterior, p. ej. delante de un entrante de una planta en L) y `terrace_no_door` (aviso). Una
+  la terraza del este`, `añade una terraza en L al sur y al este`, `una terraza que da la vuelta
+  a la esquina` (a la fachada siguiente en sentido antihorario: sur → este → norte → oeste),
+  `una terraza en U al oeste`, `an L-shaped terrace on the south and east`, `a terrace wrapping
+  round the corner`, `una terraza elevada 60 cm` (sin número: 0,5 m), `a 0,8 m del suelo`,
+  `raised 50 cm`, `con escalones al oeste`, `sin escalones`. Las frases ponen la puerta (salvo
+  `sin puerta`).
+* **El porche es una habitación** (decidido con Josemi en #35): un `porche` a secas es un
+  `kind: porch`, como en los ejemplos de §19/§20; sólo `porche cubierto/abierto`, `covered
+  porch` y `veranda` hacen una terraza cubierta.
+* **Por las esquinas** (`wrap`): una terraza puede seguir por la fachada de al lado, en **L**
+  (`wrap: [east]` tras `side: south`) o en **U** (dos lados: `wrap: [north, east]` tras `west`);
+  cada tramo es `{side, width}` (`width` desde la esquina; un tramo entre dos esquinas va de
+  esquina a esquina). Con `wrap`, el primer tramo también arranca en la esquina (su `position` se
+  ignora). En la esquina la tarima, la barandilla y la pérgola van **a inglete**: cada tramo es
+  un trapecio que termina en la diagonal de la esquina de la casa a la exterior, las vigas se
+  encuentran en un pilar, una limatesa de la pérgola sigue la diagonal (los cabios mueren en
+  ella) y los tejadillos se cortan en limatesa (la misma pendiente). Sin `wrap`, el JSON es el de
+  antes.
+* **Elevada y con escalones** (`height`, `steps`): la casa del modelo está a ras del jardín, así
+  que una tarima a ras del suelo de la casa no tiene escalones. `height` (0–2 m, sólo en la planta
+  baja) la levanta sobre el jardín (sobre un zócalo hasta el suelo); con más de una contrahuella
+  (0,17 m) lleva **escalones** (`steps: auto`, por defecto): contrahuellas ≤ 0,17 m, huella de
+  2C + H = 0,63 m (al menos 0,30), 1,2 m de ancho. Dónde: si la puerta principal (la primera
+  puerta exterior de la planta baja, la del camino) da a la terraza, enfrente de ella en su borde
+  exterior, y **el camino del jardín sale del pie de los escalones**; si no y hay camino, en el
+  borde libre más cercano a esa puerta; si no, centrados en el borde libre más largo. `steps:
+  none` los quita, `steps: <lado>` los pone en el borde que mira a ese lado. La barandilla deja
+  el hueco de los escalones; por defecto una tarima de más de 0,55 m lleva barandilla. Los
+  **balcones nunca tienen escalones**. Ojo: como la planta baja está a ras del jardín, una tarima
+  elevada queda por encima del suelo de la casa en su puerta (pregunta abierta: ¿un zócalo para
+  la casa?).
+* **Reglas**: `terrace_detached` (error: menos de 1 m del borde interior de algún tramo apoyado en
+  una pared exterior, p. ej. delante de un entrante de una planta en L), `terrace_no_door` (aviso)
+  y `terrace_no_steps` (aviso: una tarima elevada sin escalones, `steps: none`). Una
   puerta de una planta de arriba que da a un balcón ya no es `door_to_void`. Dos terrazas de una
   planta no pueden solaparse (regla dura).
 * **Blender**: un objeto por terraza (`aig_type` `terrace`), sólidos en los materiales del
@@ -2281,8 +2312,9 @@ cabios) o `roof` (pilares y un tejadillo a un agua de 10°: un porche cubierto).
 * **La vista 3D**: `web/builder/terrace.js` es una copia de `terrace.py` (los mismos números:
   `web/tests/fixtures/terraces.json`); botón **Terraza**: clic en una pared exterior → una terraza
   en esa fachada, centrada ahí, con su puerta (en una planta de arriba, un balcón).
-* **Física**: los estudios (energía, luz natural, acústica, condensaciones) no las tienen en
-  cuenta todavía: la pérgola o el tejadillo no sombrean las ventanas en los cálculos.
+* **Física**: los estudios (energía, luz natural, acústica, condensaciones) **ignoran las
+  terrazas**, decidido así con Josemi en #35: la pérgola o el tejadillo no sombrean las ventanas
+  en los cálculos y una terraza no cambia ningún resultado.
 
 ---
 
@@ -2546,6 +2578,7 @@ Fase 12 (§21). Dos capas (`blender/model/rules.py`, Python puro):
 | `overhang` | aviso | parte de una habitación de arriba sin planta debajo (un voladizo necesita estructura) |
 | `terrace_detached` | error | menos de 1 m del borde interior de una terraza apoyado en una pared exterior de su planta (una fachada con entrante) |
 | `terrace_no_door` | aviso | ninguna puerta de su planta da a la terraza o al balcón |
+| `terrace_no_steps` | aviso | una tarima a más de una contrahuella (0,17 m) sobre el jardín sin escalones (`steps: none`, o sin sitio) |
 
 Cada problema trae `code`, `severity` (`error`, `warning`, `info`), `message` (inglés), `es`, y
 dónde: `level`, `room`, `wall`, `opening` (`kind` e índice en `doors`/`windows` de su planta),
@@ -2790,6 +2823,10 @@ Los estudios leen la construcción y la geometría del modelo y calculan en Pyth
 herramienta certificada de cumplimiento del CTE** (para eso están HULC y los programas
 reconocidos): simplifican la geometría, usan valores genéricos de los materiales y dicen
 cuándo una regla del CTE no se aplica entera.
+
+**Las terrazas y los balcones no entran en ningún estudio** (energía, luz natural, acústica,
+condensaciones; decidido con Josemi en #35): ni su pérgola o tejadillo sombrean las ventanas ni
+su losa cuenta como puente térmico. Ver [Terrazas y balcones](#terrazas-y-balcones-29).
 
 ### Transmitancia térmica (U) de la construcción
 
